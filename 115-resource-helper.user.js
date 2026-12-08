@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.6.0
-// @description  选中/复制磁力链接，一键推送到 115 云下载；阿里云盘分享一键转存并生成哈希清单；低风控请求调度；下载完成后整理文件名与垃圾文件
+// @version      0.7.0
+// @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
 // @homepageURL  https://github.com/Marcus-Jiang/115-resource-helper
@@ -32,6 +32,10 @@
 // @connect      auth.alipan.com
 // @connect      alipan.com
 // @connect      www.alipan.com
+// @connect      uplb.115.com
+// @connect      proapi.115.com
+// @connect      appversion.115.com
+// @connect      *
 // @connect      api.github.com
 // @connect      cdn.jsdelivr.net
 // @connect      ghproxy.net
@@ -43,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.6.0';
+  const VERSION = '0.7.0';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -227,6 +231,8 @@
     aliyunToken: null,
     aliyunTargetPath: '/115搬运',
     aliyunSplitFolder: true,
+    aliyunManifest: [],
+    aliyunUploadResults: [],
   };
 
   const Store = {
@@ -360,6 +366,7 @@
           url: opts.url,
           headers,
           data: opts.data,
+          binary: !!opts.binary,
           timeout: opts.timeout || 20000,
           responseType,
           anonymous: false,
@@ -1032,6 +1039,7 @@
     byPath:    '/v2/file/get_by_path',
     mkdir:     '/adrive/v2/file/createWithFolders',
     fileGet:   '/v2/file/get',
+    downloadUrl: '/v2/file/get_download_url',
   };
 
   const ALI_ITEM_MASK = 'next_marker,punished_file_count,total_count,items(category,created_at,drive_id,file_extension,file_id,name,parent_file_id,size,type,updated_at,content_hash,content_hash_name)';
@@ -1443,6 +1451,42 @@
       return files;
     },
 
+    // 115 的 sign_check 要任意字节段的 SHA1：拿一个有范围读取能力的直链
+    async downloadUrl(token, fileId) {
+      const body = {
+        drive_id: String(token.drive_id),
+        file_id: String(fileId),
+        expire_sec: 600,
+      };
+      const res = await this.request({
+        method: 'POST',
+        url: ALI.api + ALI.downloadUrl,
+        data: JSON.stringify(body),
+        headers: this.headers(token),
+      });
+      const j = res.json || {};
+      if (!j.url) throw new Error(this.errText(j, res, '获取阿里云盘下载直链失败'));
+      return String(j.url);
+    },
+
+    async rangeSha1(token, fileId, spec) {
+      const url = await this.downloadUrl(token, fileId);
+      const res = await this.request({
+        method: 'GET',
+        url,
+        headers: { Range: 'bytes=' + String(spec) },
+        responseType: 'arraybuffer',
+      });
+      if (!res.response || res.status >= 400) {
+        throw new Error('读取阿里云盘文件片段失败（HTTP ' + res.status + '）；请检查油猴 @connect 是否允许该 CDN 域名');
+      }
+      if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
+      const digest = await crypto.subtle.digest('SHA-1', res.response);
+      let hex = '';
+      for (const b of new Uint8Array(digest)) hex += b.toString(16).padStart(2, '0');
+      return hex.toUpperCase();
+    },
+
     async fileHash(token, fileId) {
       const res = await this.request({
         method: 'POST',
@@ -1452,6 +1496,355 @@
       });
       const j = res.json || {};
       return String(j.content_hash || '');
+    },
+  };
+
+  // ---------------------------------------------------------------- p115 rapid upload
+
+  // 115 网页版秒传（uplb.115.com/4.0/initupload.php）。
+  // 密钥不是现场做 ECDH：p115client 的 p115cipher 预计算了固定密钥对，
+  // 这里照搬常量，浏览器只需要 AES-CBC + LZ4 + SHA1/MD5/CRC32。
+  function p115HexBytes(hex) {
+    const s = String(hex || '');
+    const out = new Uint8Array(Math.floor(s.length / 2));
+    for (let i = 0; i < out.length; i += 1) out[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  function p115BytesHex(bytes) {
+    let s = '';
+    for (const b of bytes) s += (b & 0xff).toString(16).padStart(2, '0');
+    return s;
+  }
+
+  function p115Utf8Bytes(str) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(str));
+    const enc = encodeURIComponent(String(str));
+    const raw = unescape(enc);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i) & 0xff;
+    return out;
+  }
+
+  function p115QuotePlus(str) {
+    return encodeURIComponent(String(str)).replace(/[!'()*]/g, (c) =>
+      '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  }
+
+  function p115Crc32(bytes) {
+    let c = 0xffffffff;
+    for (const b of bytes) {
+      c ^= b & 0xff;
+      for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function p115Md5Hex(str) {
+    const bytes = p115Utf8Bytes(str);
+    const len = bytes.length;
+    const bitLen = len * 8;
+    const size = len + 1 + ((56 - ((len + 1) % 64) + 64) % 64) + 8;
+    const buf = new Uint8Array(size);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(size - 8, bitLen >>> 0, true);
+    dv.setUint32(size - 4, Math.floor(bitLen / 4294967296), true);
+
+    const S = [
+      7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+      5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+      4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+      6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K = new Uint32Array(64);
+    for (let i = 0; i < 64; i += 1) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    for (let off = 0; off < size; off += 64) {
+      const M = new Uint32Array(16);
+      for (let j = 0; j < 16; j += 1) M[j] = dv.getUint32(off + j * 4, true);
+      let A = a0, B = b0, C = c0, D = d0;
+      for (let i = 0; i < 64; i += 1) {
+        let F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = i; }
+        else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+        else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+        else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+        F = (F + A + K[i] + M[g]) >>> 0;
+        A = D; D = C; C = B;
+        const rot = (((F << S[i]) | (F >>> (32 - S[i]))) >>> 0);
+        B = (B + rot) >>> 0;
+      }
+      a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0;
+      c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+    }
+    const out = new Uint8Array(16);
+    const odv = new DataView(out.buffer);
+    odv.setUint32(0, a0, true); odv.setUint32(4, b0, true);
+    odv.setUint32(8, c0, true); odv.setUint32(12, d0, true);
+    return p115BytesHex(out);
+  }
+
+  function p115Pkcs7(data) {
+    const pad = 16 - (data.length % 16);
+    const out = new Uint8Array(data.length + pad);
+    out.set(data);
+    out.fill(pad, data.length);
+    return out;
+  }
+
+  function p115Unpad(data) {
+    if (!data.length) return data;
+    const n = data[data.length - 1];
+    if (n > 0 && n <= 16 && data.length >= n) {
+      let ok = true;
+      for (let i = data.length - n; i < data.length; i += 1) {
+        if (data[i] !== n) { ok = false; break; }
+      }
+      if (ok) return data.slice(0, data.length - n);
+    }
+    return data;
+  }
+
+  // LZ4 block 解压：115 响应是若干个 [2 字节小端长度][lz4 block] 块
+  function p115Lz4Block(src, offset, length) {
+    const dest = [];
+    const end = offset + length;
+    let p = offset;
+    while (p < end) {
+      const token = src[p++];
+      let litLen = token >> 4;
+      if (litLen === 15) {
+        while (p < end && src[p] === 255) { litLen += 255; p += 1; }
+        if (p < end) litLen += src[p++];
+      }
+      for (let i = 0; i < litLen && p < end; i += 1) dest.push(src[p++]);
+      if (p >= end) break;
+      const off = src[p] | (src[p + 1] << 8);
+      p += 2;
+      let matchLen = token & 0x0f;
+      if (matchLen === 15) {
+        while (p < end && src[p] === 255) { matchLen += 255; p += 1; }
+        if (p < end) matchLen += src[p++];
+      }
+      matchLen += 4;
+      let pos = dest.length - off;
+      if (pos < 0) break;
+      for (let i = 0; i < matchLen; i += 1) {
+        dest.push(dest[pos]);
+        pos += 1;
+      }
+    }
+    return Uint8Array.from(dest);
+  }
+
+  function p115Lz4Decompress(data) {
+    const out = [];
+    let p = 0;
+    while (p + 2 <= data.length) {
+      const len = data[p] | (data[p + 1] << 8);
+      if (!len || p + 2 + len > data.length) break;
+      const block = p115Lz4Block(data, p + 2, len);
+      for (const b of block) out.push(b);
+      p += 2 + len;
+    }
+    return Uint8Array.from(out);
+  }
+
+  const P115 = {
+    AES_KEY: p115HexBytes('fb1a19d652f5aaf7bc651d0f69bf422f'),
+    AES_IV: p115HexBytes('69bf422f49960550a0ad44ec3446cb4c'),
+    PUBKEY: p115HexBytes('1d030e80a178dceececda377de128d8ed9ddcf55ae61ed46ea121a1cfc81'),
+    CRC_SALT: '^j>WD3Kr?J2gLFjD4W2y@',
+    MD5_SALT: 'Qclm8MGWUv59TnrR0XPg',
+    APPVER: '36.2.28',
+    _info: null,
+    _infoAt: 0,
+
+    hexBytes: p115HexBytes,
+    bytesHex: p115BytesHex,
+    utf8Bytes: p115Utf8Bytes,
+    quotePlus: p115QuotePlus,
+    crc32: p115Crc32,
+    md5Hex: p115Md5Hex,
+    pkcs7: p115Pkcs7,
+    unpad: p115Unpad,
+    lz4Block: p115Lz4Block,
+    lz4Decompress: p115Lz4Decompress,
+
+    async sha1Hex(data) {
+      const bytes = typeof data === 'string' ? p115Utf8Bytes(data) : data;
+      if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，浏览器不提供 crypto.subtle');
+      const digest = await crypto.subtle.digest('SHA-1', bytes);
+      return p115BytesHex(new Uint8Array(digest));
+    },
+
+    async aesEncrypt(data, key, iv) {
+      if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法完成 115 上传签名');
+      const k = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['encrypt']);
+      return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, k, p115Pkcs7(data)));
+    },
+
+    async aesDecrypt(data, key, iv) {
+      if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法读取 115 响应');
+      const k = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['decrypt']);
+      const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, k, data));
+      return p115Unpad(plain);
+    },
+
+    // k_ec：公钥 + 时间戳 + CRC32。p115client 的随机字节全 0，服务端接受。
+    encodeToken(t) {
+      const tmp = new Uint8Array(48);
+      tmp.set(this.PUBKEY.subarray(0, 15), 0);
+      tmp[15] = 0x00;
+      tmp[16] = 0x73;
+      new DataView(tmp.buffer).setUint32(20, (t >>> 0), true);
+      tmp.set(this.PUBKEY.subarray(15), 24);
+      tmp[39] = 0x00;
+      tmp[40] = 0x01;
+      const salt = p115Utf8Bytes(this.CRC_SALT);
+      const salted = new Uint8Array(salt.length + 44);
+      salted.set(salt, 0);
+      salted.set(tmp.subarray(0, 44), salt.length);
+      new DataView(tmp.buffer).setUint32(44, p115Crc32(salted), true);
+      let bin = '';
+      for (const b of tmp) bin += String.fromCharCode(b);
+      return btoa(bin);
+    },
+
+    async uploadInfo(force) {
+      if (!force && this._info && now() - this._infoAt < 30 * 60 * 1000) return this._info;
+      let res;
+      try {
+        res = await api({
+          method: 'GET',
+          url: 'https://proapi.115.com/app/uploadinfo',
+          headers: JSON_HEADERS,
+          label: 'uploadinfo',
+        });
+      } catch (_) {
+        res = await api({
+          method: 'GET',
+          url: 'https://uplb.115.com/3.0/getuploadinfo.php',
+          headers: JSON_HEADERS,
+          label: 'uploadinfo',
+        });
+      }
+      const j = res.json || {};
+      const uid = String(j.user_id ?? j.uid ?? '');
+      const key = String(j.userkey ?? j.user_key ?? '');
+      if (!uid || !key) throw new Error('获取 115 上传凭据失败，请确认已登录 115');
+      this._info = { user_id: uid, userkey: key };
+      this._infoAt = now();
+      return this._info;
+    },
+
+    async decodeResponse(ab) {
+      try {
+        let bytes = new Uint8Array(ab);
+        bytes = bytes.subarray(0, bytes.length - (bytes.length % 16));
+        const plain = await this.aesDecrypt(bytes, this.AES_KEY, this.AES_IV);
+        const text = new TextDecoder().decode(p115Lz4Decompress(plain));
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error('115 响应解密失败，上传协议可能已变更：' + (e.message || e));
+      }
+    },
+
+    // 负载构造拆出来，方便和 p115client 的 make_upload_payload 交叉验证
+    async buildPayload(file, cid, signKey, signVal, info, t) {
+      const target = 'U_1_' + String(cid || 0);
+      const sha1 = String(file.hash || '').toUpperCase();
+      const size = String(Number(file.size) || 0);
+      const inner = await this.sha1Hex(`${info.user_id}${sha1}${target}0`);
+      const sig = (await this.sha1Hex(`${info.userkey}${inner}000000`)).toUpperCase();
+      const tail = p115Md5Hex(String(info.user_id));
+      const token = p115Md5Hex(
+        this.MD5_SALT + sha1 + size + String(signKey || '') + String(signVal || '') +
+        info.user_id + String(t) + tail + this.APPVER
+      );
+      const payload = {
+        appid: '0',
+        appversion: this.APPVER,
+        userid: info.user_id,
+        filename: file.name,
+        filesize: size,
+        fileid: sha1,
+        target,
+        sig,
+        t: String(t),
+        token,
+      };
+      if (signKey && signVal) {
+        payload.sign_key = signKey;
+        payload.sign_val = signVal;
+      }
+      return payload;
+    },
+
+    // 一次 initupload；signKey/signVal 为空表示首次请求
+    async initUpload(file, cid, signKey, signVal) {
+      const info = await this.uploadInfo();
+      const t = Math.floor(now() / 1000);
+      const payload = await this.buildPayload(file, cid, signKey, signVal, info, t);
+      const form = Object.keys(payload)
+        .filter((k) => payload[k] !== '' && payload[k] !== undefined && payload[k] !== null)
+        .sort()
+        .map((k) => p115QuotePlus(k) + '=' + p115QuotePlus(payload[k]))
+        .join('&');
+      const body = await this.aesEncrypt(p115Utf8Bytes(form), this.AES_KEY, this.AES_IV);
+      const url = 'https://uplb.115.com/4.0/initupload.php?k_ec=' + encodeURIComponent(this.encodeToken(t));
+      const res = await api({
+        method: 'POST',
+        url,
+        data: body.buffer,
+        binary: true,
+        responseType: 'arraybuffer',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: 'https://115.com/',
+        },
+        label: 'initupload',
+      });
+      const j = await this.decodeResponse(res.response);
+      const risk = parseRisk(j, '');
+      if (risk) {
+        handleRisk(risk);
+        throw new RiskError(risk);
+      }
+      return j;
+    },
+
+    // 秒传入口。getRangeSha1(spec) 由调用方提供：按 HTTP Range 读源文件那段字节并算 SHA1
+    async rapidUpload(file, cid, getRangeSha1) {
+      let j = await this.initUpload(file, cid, '', '');
+      if (j.status === 7) {
+        const key = String(j.sign_key || '');
+        const spec = String(j.sign_check || '');
+        if (!key || !/^\d+-\d+$/.test(spec)) {
+          return { ok: false, reason: '115 要求二次校验，但没给出有效的字节范围' };
+        }
+        if (typeof getRangeSha1 !== 'function') {
+          return { ok: false, reason: '115 要求二次校验，但无法读取源文件字节' };
+        }
+        const val = await getRangeSha1(spec);
+        j = await this.initUpload(file, cid, key, val);
+      }
+      if (j.status === 2) {
+        return {
+          ok: true,
+          fileId: String(j.file_id || ''),
+          pickcode: String(j.pickcode || j.pick_code || ''),
+        };
+      }
+      if (j.status === 1) {
+        return { ok: false, reason: '未命中秒传（115 上还没有这个文件）', realUpload: true, data: j };
+      }
+      const code = String(j.errno ?? j.errcode ?? j.code ?? '');
+      const msg = j.error || j.msg || j.message || j.statusmsg;
+      return { ok: false, reason: msg || (code ? '错误码 ' + code : '未知响应 status=' + j.status), data: j };
     },
   };
 
@@ -1674,7 +2067,7 @@
     _riskTimer: 0,
     picker: { cid: '0', crumbs: [{ name: '根目录', cid: '0' }], busy: false },
     aliBusy: false,
-    aliState: { shares: [], items: [], manifest: [], targets: [] },
+    aliState: { shares: [], items: [], manifest: [], targets: [], uploadResults: [] },
 
     init() {
       if (this.ready) return;
@@ -1842,6 +2235,9 @@
       const manifest = h('div', { class: 'alilist' });
       const copyBtn = h('button', { class: 'btn', type: 'button', text: '复制哈希清单', hidden: true, onclick: () => this.aliCopyManifest() });
       const bindBtn = h('button', { class: 'btn', type: 'button', text: '绑定阿里云盘', onclick: () => this.aliBind() });
+      const pushBtn = h('button', { class: 'btn primary block', type: 'button', text: '转存到 115（秒传）', hidden: true, onclick: () => this.aliPush115() });
+      const results = h('div', { class: 'alilist' });
+      const ali115Path = h('span', { class: 'path empty', text: '未设置目录' });
 
       target.value = String(Store.get('aliyunTargetPath', '/115搬运') || '/115搬运');
       split.checked = Store.get('aliyunSplitFolder', true) !== false;
@@ -1855,13 +2251,31 @@
       this.els.aliList = list;
       this.els.aliManifest = manifest;
       this.els.aliCopyBtn = copyBtn;
+      this.els.aliPushBtn = pushBtn;
+      this.els.aliResults = results;
+      this.els.ali115PathText = ali115Path;
+      const savedManifest = Store.get('aliyunManifest', []);
+      if (Array.isArray(savedManifest) && savedManifest.length) {
+        this.aliState.manifest = savedManifest;
+        this.els.aliCopyBtn.hidden = false;
+        this.els.aliPushBtn.hidden = false;
+      }
+      this.aliState.uploadResults = Store.get('aliyunUploadResults', []) || [];
 
       return h('section', { hidden: true },
         this.field('阿里云盘分享链接', ta, '支持 www.alipan.com/s/… 与 www.aliyundrive.com/s/…，可带 ?pwd= 或「提取码: xxxx」，一行一个。'),
         this.field('保存到阿里云盘', target, '文件夹路径，不存在会自动创建。'),
         h('label', { class: 'checkrow' }, split, h('span', { text: '每个分享单独建子文件夹（推荐）' })),
+        this.field('115 目标目录',
+          h('div', { class: 'pathbox' },
+            ali115Path,
+            h('button', { class: 'btn', type: 'button', text: '更改', onclick: () => UI.openPicker() })
+          ),
+          '秒传命中的文件会直接出现在 115 的这个目录里。'
+        ),
         parseBtn,
         saveBtn,
+        pushBtn,
         status,
         h('div', { class: 'alihead' },
           h('span', { text: '分享内容' }),
@@ -1873,7 +2287,9 @@
           copyBtn
         ),
         manifest,
-        h('div', { class: 'hint', text: '转存在阿里云盘服务端完成，不经过本机、不耗流量。清单里的 SHA1 用于下一步判断 115 是否可秒传。' })
+        h('div', { class: 'alihead' }, h('span', { text: '115 秒传结果' })),
+        results,
+        h('div', { class: 'hint', text: '转存在阿里云盘服务端完成，不经过本机、不耗流量。转存到 115 走秒传：命中则 0 上行；≥1MB 的文件会要求读取一小段源字节做二次校验。' })
       );
     },
 
@@ -1942,7 +2358,8 @@
             errors.push(share.shareId + '：' + (e.message || '解析失败'));
           }
         }
-        this.aliState = { shares, items, manifest: [], targets: [] };
+        this.aliState = { shares, items, manifest: [], targets: [], uploadResults: [] };
+        this.els.aliResults.textContent = '';
         this.renderAliList();
         if (items.length) this.els.aliSaveBtn.hidden = false;
         const summary = '共 ' + items.length + ' 项';
@@ -1961,6 +2378,7 @@
     renderAliState() {
       this.renderAliList();
       this.renderAliManifest();
+      this.renderAliUploadResults();
     },
 
     renderAliList() {
@@ -2078,9 +2496,14 @@
         try { f.hash = await Aliyun.fileHash(token, f.id); } catch (_) {}
       }
       st.manifest = files;
+      st.uploadResults = [];
+      Store.set('aliyunManifest', files);
+      Store.set('aliyunUploadResults', []);
+      if (this.els.aliResults) this.els.aliResults.textContent = '';
       this.renderAliManifest();
       const hashed = files.filter((f) => f.hash).length;
       this.els.aliCopyBtn.hidden = !files.length;
+      this.els.aliPushBtn.hidden = !files.length;
       this.aliSetStatus(
         files.length
           ? '清单已生成：' + files.length + ' 个文件，' + hashed + ' 个带 SHA1'
@@ -2109,6 +2532,70 @@
         } catch (e) {
           this.toast('复制失败，请手动选中清单', 'error');
         }
+      }
+    },
+
+    renderAliUploadResults() {
+      const box = this.els.aliResults;
+      if (!box) return;
+      box.textContent = '';
+      const list = (this.aliState && this.aliState.uploadResults) || [];
+      for (const r of list) {
+        box.appendChild(h('div', { class: 'alirow' },
+          h('span', { class: 'nm', text: r.name, title: r.name }),
+          h('span', {
+            class: 'hs',
+            text: r.ok ? '✓ 已秒传' : '✗ ' + (r.text || '失败'),
+            title: r.text || '',
+          })
+        ));
+      }
+    },
+
+    async aliPush115() {
+      if (this.aliBusy) return;
+      const st = this.aliState || {};
+      const files = (st.manifest || []).filter((f) => f && f.hash && f.id);
+      if (!files.length) {
+        this.aliSetStatus('清单里没有可用的 SHA1 / 文件 id，无法秒传', 'error');
+        return;
+      }
+      const cid = String(Store.get('defaultCid', '') || '0');
+      this.aliBusy = true;
+      this.els.aliPushBtn.disabled = true;
+      const results = [];
+      try {
+        const token = await Aliyun.token();
+        for (let i = 0; i < files.length; i += 1) {
+          const f = files[i];
+          this.aliSetStatus('秒传 ' + (i + 1) + '/' + files.length + '：' + f.name);
+          let r;
+          try {
+            r = await P115.rapidUpload(f, cid, async (spec) => Aliyun.rangeSha1(token, f.id, spec));
+          } catch (e) {
+            r = { ok: false, reason: e.message || '秒传请求失败' };
+          }
+          results.push({
+            name: f.name,
+            ok: !!r.ok,
+            text: r.ok ? '已秒传到 115' : r.reason,
+          });
+          st.uploadResults = results;
+          this.renderAliUploadResults();
+          if (!r.ok && /911|验证/.test(r.reason || '')) break;
+        }
+        Store.set('aliyunUploadResults', results);
+        const ok = results.filter((x) => x.ok).length;
+        this.aliSetStatus(
+          '115 秒传完成：成功 ' + ok + ' / ' + results.length +
+          (ok < results.length ? '；未命中的文件需要真实上传' : ''),
+          ok === results.length ? 'success' : 'warn'
+        );
+      } catch (e) {
+        this.aliSetStatus(e.message || '秒传失败', 'error');
+      } finally {
+        this.aliBusy = false;
+        this.els.aliPushBtn.disabled = false;
       }
     },
 
@@ -2439,7 +2926,7 @@
       const path = String(Store.get('defaultPath', '') || '');
       const cid = String(Store.get('defaultCid', '') || '');
       const text = path || (cid ? '目录 ID ' + cid : '未设置目录');
-      for (const node of [this.els.pathText, this.els.cfgPathText]) {
+      for (const node of [this.els.pathText, this.els.cfgPathText, this.els.ali115PathText]) {
         if (!node) continue;
         node.textContent = text;
         node.classList.toggle('empty', !path && !cid);
@@ -4346,7 +4833,7 @@
 
   // ---------------------------------------------------------------- exports (debug)
 
-  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, sanitizeName };
+  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, sanitizeName, P115, p115Md5Hex, p115Crc32, p115Lz4Decompress, p115Pkcs7 };
 
   // ---------------------------------------------------------------- boot
 

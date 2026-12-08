@@ -3,7 +3,7 @@
 > 来源：`liupan1890/aliyunpan` 的 ADrive SDK 文档与 `src/renderer/aliapi/*`、`gaozhangmin/boxplayer` 的 `providerTransfers.ts` / `aliyunHttp.mjs` / `scansame.ts`。
 > 这些都是**网页版同款接口**，不是阿里云盘开放平台。接口随版本变动，失效时优先对照这里。
 
-## 本项目（0.6.0）用到的接口
+## 本项目（0.7.0）用到的接口
 
 | 用途 | 接口 |
 |---|---|
@@ -16,6 +16,7 @@
 | 新建文件夹 | `POST https://api.aliyundrive.com/adrive/v2/file/createWithFolders` |
 | 列自己网盘目录 | `POST https://api.aliyundrive.com/adrive/v3/file/list` |
 | 单文件信息（补哈希） | `POST https://api.aliyundrive.com/v2/file/get` |
+| 下载直链（供 115 二次校验） | `POST https://api.aliyundrive.com/v2/file/get_download_url` |
 
 统一请求头：
 
@@ -176,7 +177,22 @@ POST https://api.aliyundrive.com/v2/file/get
 
 ---
 
-## 7. 为什么一期只做到“存到自己的阿里云盘 + 哈希清单”
+## 7. 签名直链与 Range 读取（供 115 秒传二次校验）
+
+```
+POST https://api.aliyundrive.com/v2/file/get_download_url
+Header: Authorization: Bearer <access_token>
+{ "drive_id": "...", "file_id": "...", "expire_sec": 600 }
+→ { "url": "https://bj29.cn-beijing.data.alicloudccp.com/...", "size": ..., "content_hash": "..." }
+```
+
+115 对 ≥1MB 的文件会返回 `status: 7` + `sign_check: "start-end"`。
+对该 `url` 发一个 `Range: bytes=start-end` 的 GET，响应 206 + ArrayBuffer，
+算 SHA1 大写回传即可。`GM_xmlhttpRequest` 配合 `@connect *` 可以跨 CDN 域名读这段字节。
+
+> 直链有签名和时效；一次秒传流程现取现用，不要缓存。
+
+## 8. 为什么先做“存到自己的阿里云盘 + 哈希清单”
 
 把文件真正搬进 115 有两条路：
 
@@ -186,16 +202,17 @@ POST https://api.aliyundrive.com/v2/file/get
 2. **115 离线下载** —— 把阿里直链交给 115 服务端拉取。直链有时效、可能绑 UA，
    成功率需要实测，作为二期的兜底方案。
 
-一期产出的清单（文件名 / 大小 / SHA1）正好是二期秒传要用的输入。
+一期产出的清单（文件名 / 大小 / SHA1）正是秒传的输入；二期已把 115 上传协议搬进脚本。
+仍未做的兜底：`status: 1`（115 上不存在该文件）时的真实上传 / 离线下载。
 
-## 8. 频率与限制
+## 9. 频率与限制
 
 - 本项目阿里云盘请求走独立的 `AliQueue`，串行 + 260ms 间隔，**不占用 115 的请求配额**，
   115 的 `911` 也不会阻塞这里。
 - 阿里云盘免费账号的分享转存有次数上限（社区实测约 300 次/年），批量搬运前留意。
 - 分享直链下载对非会员有限速；本项目不走直链，转存是服务端操作。
 
-## 9. 参考
+## 10. 参考
 
 - `liupan1890/aliyunpan`：`adrive sdk/*.md`、`src/renderer/aliapi/share.ts`、`filecmd.ts`、`utils.ts`
 - `gaozhangmin/boxplayer`：`electron/main/mediary/providerTransfers.ts`、`clouddrive-cli/providers/aliyunHttp.mjs`、`src/rss/rssscansame/scansame.ts`

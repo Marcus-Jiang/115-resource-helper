@@ -17,6 +17,10 @@ const sandbox = {
     addEventListener() {},
   },
   console,
+  crypto: require('crypto').webcrypto,
+  TextEncoder,
+  TextDecoder,
+  btoa: (x) => Buffer.from(String(x), 'binary').toString('base64'),
   setTimeout,
   clearTimeout,
   setInterval,
@@ -34,7 +38,7 @@ vm.runInContext(script, sandbox, { filename: '115-resource-helper.user.js' });
 
 const api = sandbox.window.__RH115__;
 if (!api) throw new Error('脚本没有导出 __RH115__');
-const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, sanitizeName } = api;
+const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, sanitizeName, P115 } = api;
 
 let passed = 0;
 function test(name, fn) {
@@ -620,6 +624,61 @@ test('版本比较', () => {
     } finally {
       api.Aliyun.request = orig;
     }
+  });
+
+  test('115 秒传：MD5 与 CRC32 已知向量', () => {
+    assert.strictEqual(P115.md5Hex(''), 'd41d8cd98f00b204e9800998ecf8427e');
+    assert.strictEqual(P115.md5Hex('abc'), '900150983cd24fb0d6963f7d28e17f72');
+    assert.strictEqual(P115.crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  });
+
+  test('115 秒传：k_ec token 结构与 CRC', () => {
+    const t = 1700000000;
+    const bin = Buffer.from(P115.encodeToken(t), 'base64');
+    const pub = Buffer.from('1d030e80a178dceececda377de128d8ed9ddcf55ae61ed46ea121a1cfc81', 'hex');
+    assert.strictEqual(bin.length, 48);
+    assert.deepStrictEqual([...bin.subarray(0, 15)], [...pub.subarray(0, 15)]);
+    assert.strictEqual(bin[15], 0x00);
+    assert.strictEqual(bin[16], 0x73);
+    assert.strictEqual(bin.readUInt32LE(20), t);
+    assert.deepStrictEqual([...bin.subarray(24, 39)], [...pub.subarray(15, 30)]);
+    assert.strictEqual(bin[39], 0x00);
+    assert.strictEqual(bin[40], 0x01);
+    const salt = Buffer.from('^j>WD3Kr?J2gLFjD4W2y@', 'binary');
+    const expected = P115.crc32(Uint8Array.from(Buffer.concat([salt, bin.subarray(0, 44)])));
+    assert.strictEqual(bin.readUInt32LE(44), expected);
+  });
+
+  test('115 秒传：PKCS7 与 LZ4 block 解压', () => {
+    const padded = P115.pkcs7(new Uint8Array([1, 2, 3]));
+    assert.strictEqual(padded.length, 16);
+    assert.strictEqual(padded[15], 13);
+    assert.deepStrictEqual([...P115.unpad(padded)], [1, 2, 3]);
+    // token 0x30 = 3 个字面量，无 match
+    const framed = new Uint8Array([4, 0, 0x30, 0x41, 0x42, 0x43]);
+    assert.deepStrictEqual([...P115.lz4Decompress(framed)], [0x41, 0x42, 0x43]);
+  });
+
+  await atest('115 秒传：AES 加解密可逆', async () => {
+    const plain = P115.utf8Bytes('hello=world&token=abc');
+    const ct = await P115.aesEncrypt(plain, P115.AES_KEY, P115.AES_IV);
+    assert.strictEqual(ct.length % 16, 0);
+    const back = await P115.aesDecrypt(ct, P115.AES_KEY, P115.AES_IV);
+    assert.strictEqual(new TextDecoder().decode(back), 'hello=world&token=abc');
+  });
+
+  await atest('115 秒传：sig / token 与 p115client 计算一致', async () => {
+    const info = { user_id: '123456', userkey: 'abcKEY' };
+    const file = { name: 'test.mkv', size: 12345, hash: 'A'.repeat(40) };
+    const p = await P115.buildPayload(file, '0', '', '', info, 1700000000);
+    assert.strictEqual(p.sig, 'BA15D8365628C81D9897FC75741B8535F354CF5B');
+    assert.strictEqual(p.token, '471dafa663dd508ed182029c778759c5');
+    assert.strictEqual(p.fileid, 'A'.repeat(40));
+    assert.strictEqual(p.target, 'U_1_0');
+    const p2 = await P115.buildPayload(file, '0', 'SK', 'SV', info, 1700000000);
+    assert.strictEqual(p2.sign_key, 'SK');
+    assert.strictEqual(p2.sign_val, 'SV');
+    assert.notStrictEqual(p2.token, p.token);
   });
 
   console.log(`

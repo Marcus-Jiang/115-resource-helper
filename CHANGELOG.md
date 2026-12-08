@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.0] - 2026-12-08
+
+### Added
+
+- 「阿里」标签页新增 **转存到 115（秒传）**：把清单里的 SHA1 逐个提交到 `uplb.115.com/4.0/initupload.php`，命中即零上行。
+- 浏览器内实现 115 网页版上传协议：固定 ECDH 预计算密钥 + AES-CBC 请求体 + LZ4 响应解压；`sig`、`token`、`k_ec` 全部本地计算，无外部依赖。
+- `status: 7` 二次校验：自动取阿里云盘签名直链，按 115 给出的 Range 读那一小段字节算 SHA1 回传，不需要整文件下载。
+- 秒传结果逐条显示；`status: 1`（115 上还没有该文件）明确提示需要真实上传，不会静默重试。
+- 哈希清单与秒传结果持久化到 GM storage，刷新页面后可继续操作。
+- `@connect` 增加 `uplb.115.com`、`proapi.115.com`、`appversion.115.com` 与 `*`；最后一项用于访问阿里云盘 CDN 直链做 Range 读取。
+
+### Verified / Caveats
+
+- `k_ec` 与 p115client 的 Python 实现逐字节一致；`sig` / `token` 与其 `make_upload_payload` 交叉验证；单元测试 56 项。
+- 未使用真实账号打过线上接口。若 115 改协议，面板会显示「响应解密失败」或原始错误码，方便定位。
+- `crypto.subtle` 只在 HTTPS 页面可用；在 http 页面点秒传会给出明确提示。
+
 ## [0.6.0] - 2026-11-17
 
 ### Added

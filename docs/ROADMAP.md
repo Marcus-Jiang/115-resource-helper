@@ -6,6 +6,7 @@
 - **P2**: persistent task queue, low-frequency polling, result-folder detection, task page, multi-tab sync.
 - **P3**: name cleanup, junk classification, preview, batch delete, per-file rename, manual organize of any directory, resource modes, subtitle protection, series sample/extras rules.
 - **P4 (phase 1)**: Aliyun share parse → server-side save to own Aliyun drive → SHA1 manifest in the panel.
+- **P5**: 115 rapid upload from that manifest; `sign_check` via Aliyun Range read; result list.
 
 ## Next (P4 candidates)
 
@@ -32,12 +33,8 @@
    - HTTP/FTP direct links.
    - 115 share-link transfer.
 
-6. **Aliyun → 115 (phase 2)**
-   - Port 115 `uplb.115.com/4.0/initupload.php`: ECDH body encryption, `sig` / `token`, and the
-     `status: 7` → `sign_check` byte-range SHA1 round trip.
-   - Reuse the phase-1 manifest (`name / size / SHA1`) as the rapid-upload input.
-   - Fallback: hand the Aliyun direct link to 115 offline download, then fall back to relay.
-   - Reference implementations: `orzogc/fake115uploader` (Go), `gaozhangmin/boxplayer` (`src/cloud115/upload.ts`).
+6. **Real upload fallback for 115**
+   - When initupload returns `status: 1`, offer OSS multipart upload or 115 offline download with the Aliyun direct link.
 
 7. **Optional local backend**
    - AList/OpenList adapter for directory listing/rename/delete, to reduce direct 115 API calls for power users.

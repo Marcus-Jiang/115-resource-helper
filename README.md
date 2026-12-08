@@ -2,7 +2,7 @@
 
 > 选中或复制磁力链接，一键推送到 115 云下载；低频轮询任务，下载完成后整理文件夹名、文件名和垃圾文件。
 
-![version](https://img.shields.io/badge/version-0.6.0-blue)
+![version](https://img.shields.io/badge/version-0.7.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-5.x-orange)
 [![安装脚本](https://img.shields.io/badge/%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-Tampermonkey-2f6fed)](https://ghproxy.net/https://raw.githubusercontent.com/Marcus-Jiang/115-resource-helper/main/115-resource-helper.user.js)
@@ -22,7 +22,8 @@
 - **常用目录**：自动记录最常使用/最近使用的 5 个目录，一键切换。
 - **任务筛选**：默认只看未完成任务，已完成/已忽略单独放一起。
 - **阿里云盘分享转存**：粘贴 `www.alipan.com/s/…` 或 `www.aliyundrive.com/s/…`（可带提取码），解析后勾选条目，在阿里云盘服务端一键复制到自己网盘——不经过本机、不耗上行带宽。选中或复制分享链接时，页面会直接弹出「打开阿里转存」提示。
-- **哈希清单**：转存完成后自动生成「文件名 / 大小 / SHA1」清单，一键复制，供后续判断 115 是否可秒传。
+- **哈希清单**：转存完成后自动生成「文件名 / 大小 / SHA1」清单，一键复制。
+- **秒传直达 115**：点一下「转存到 115（秒传）」，用清单里的 SHA1 走 115 上传接口，命中即零上行；≥1MB 的文件会自动从阿里云盘读取 115 指定的那一小段字节完成二次校验。
 
 ## 安装
 
@@ -119,8 +120,9 @@
 3. 点 **解析分享**，勾选要保存的条目。
 4. 点 **保存到阿里云盘**，默认会在目标路径下按分享名建一个子文件夹。
 5. 转存完成后下方会列出每个文件的 SHA1，点 **复制哈希清单** 拿走。
+6. 在「115 目标目录」选好位置，点 **转存到 115（秒传）**；结果会逐条显示。
 
-> 转存是阿里云盘服务端内部复制，零流量；清单里的 SHA1 是下一步判断 115 秒传的输入（二期实现）。
+> 转存是阿里云盘服务端内部复制，零流量；115 这一步走秒传，命中即零上行。未命中的文件需要真实上传。
 
 ## 界面
 
@@ -251,7 +253,7 @@ docs/ROADMAP.md               后续计划
 docs/PUBLISHING.md            GitHub 发布清单
 docs/demo.html                截图用演示页（模拟数据）
 docs/images/                  README 截图
-test/core.test.js             纯函数测试（51 项）
+test/core.test.js             纯函数测试（56 项）
 test/ui.html                  UI 冒烟测试页
 scripts/set-repo.mjs          替换 GitHub 占位符
 .github/workflows/ci.yml      CI：语法检查 + 单元测试

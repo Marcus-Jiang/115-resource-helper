@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the internal structure of `115-resource-helper.user.js` (v0.5.0). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
+This document describes the internal structure of `115-resource-helper.user.js` (v0.7.0). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
 
 ## Data flow
 
@@ -51,7 +51,8 @@ Link.extract  ──►  UI.send
 | `Pan115` | Sign, offline add, task list, APS/webapi listing, path→cid, mkdir, rename, delete, move |
 | `AliLink` | Aliyun share-link parsing (`share_id` + `?pwd=` / 「提取码: xxxx」), dedupe |
 | `AliQueue` / `aliRequest` | Serial Aliyun request queue (260 ms gap), isolated from the 115 `Scheduler` |
-| `Aliyun` | Aliyun token refresh, share token, share listing, server-side `/file/copy`, path→id, folder create, own-drive listing, per-file hash lookup |
+| `Aliyun` | Aliyun token refresh, share token, share listing, server-side `/file/copy`, path→id, folder create, own-drive listing, per-file hash lookup, signed download URL + Range read |
+| `P115` | 115 web rapid upload: `k_ec` / `sig` / `token` computation, AES-CBC body encryption, LZ4 response decompression, `status: 7` sign_check round trip |
 | `Link` | Magnet/ed2k extraction, dedupe, trim, base32→hex |
 | `Name` | Ad-token cleanup, bracket handling, subtitle/sample/extra name detection |
 | `Organizer` | Scan, classify, build plan, apply plan, safety guards |
@@ -70,6 +71,7 @@ Link.extract  ──►  UI.send
 | `resourceMode`, `minVideoMB`, `keepRatio`, `minAudioMB`, `keepImages`, `keepNfo`, `keepSubtitles`, `deleteSamples`, `keepExtras` | Organizer rules |
 | `aliyunToken` | Aliyun `refresh_token` / `access_token` / `drive_id` / `expire_at` |
 | `aliyunTargetPath`, `aliyunSplitFolder` | Aliyun save path and per-share subfolder toggle |
+| `aliyunManifest`, `aliyunUploadResults` | Persisted hash manifest and rapid-upload results |
 | `autoOrganize`, `pollMinutes`, `mode`, `pushGapMs` | Behavior settings |
 | `favoritePaths`, `recentPaths` | Legacy; migrated into `dirUsage` |
 
@@ -105,6 +107,23 @@ Aliyun.collectManifest    recursive own-drive listing, content_hash = SHA1
       ▼
 "name<TAB>size<TAB>sha1" manifest (used by 115 rapid-upload later)
 ```
+
+Phase 2 continues from the manifest:
+
+```
+manifest (name / size / sha1 / Aliyun file_id)
+      │
+      ▼
+P115.rapidUpload          POST uplb.115.com/4.0/initupload.php
+      │                   AES-CBC body, LZ4 response
+      ├─ status 2 → 秒传成功（0 上行）
+      ├─ status 7 → Aliyun.downloadUrl + Range read → SHA1 → 再提交一次
+      └─ status 1 → 未命中，需要真实上传
+```
+
+The crypto constants are the precomputed fixed key pair from `p115client/p115cipher`, so no P-224
+arithmetic is needed in the browser. `crypto.subtle` supplies SHA-1 and AES-CBC; MD5, CRC32, PKCS7
+and LZ4 block decompression are implemented in plain JS inside `P115`.
 
 Aliyun calls never touch the 115 `Scheduler`: a 115 `911` must not block the Aliyun side, and Aliyun
 has no risk state of its own. `AliQueue` serialises them with a 260 ms gap instead.
