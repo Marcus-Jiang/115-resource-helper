@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.3
+// @version      0.7.4
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.3';
+  const VERSION = '0.7.4';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1119,7 +1119,9 @@
       method: opts.method || 'POST',
       url: opts.url,
       data: opts.data,
-      headers: Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {}),
+      headers: opts.data
+        ? Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {})
+        : Object.assign({}, opts.headers || {}),
       timeout: opts.timeout || 30000,
     }));
   }
@@ -1454,7 +1456,7 @@
     },
 
     // 115 的 sign_check 要任意字节段的 SHA1：拿一个有范围读取能力的直链
-    async downloadUrl(token, fileId) {
+    async downloadUrl(token, fileId, referer) {
       const body = {
         drive_id: String(token.drive_id),
         file_id: String(fileId),
@@ -1468,6 +1470,8 @@
           // 桌面客户端形态，返回未限速的直链（参考 acgotaku/115、AList）
           'x-canary': 'client=windows,app=adrive,version=v6.0.0',
           'Content-Type': 'application/json;charset=utf-8',
+          // 签名绑定取直链时的 Referer，必须和下载时一致
+          ...(referer ? { Referer: referer } : {}),
         }),
       });
       const j = res.json || {};
@@ -1482,29 +1486,48 @@
     },
 
     async rangeSha1(token, fileId, spec) {
-      const url = await this.downloadUrl(token, fileId);
-      const origin = token.origin || 'https://www.alipan.com';
-      const res = await this.request({
-        method: 'GET',
-        url,
-        headers: {
-          Range: 'bytes=' + String(spec),
-          // OSS V4 签名覆盖了获取直链时的 Referer，下载时必须原样带上
-          Referer: origin.replace(/\/+$/, '') + '/',
-        },
-        responseType: 'arraybuffer',
-      });
-      if (!res.response || res.status >= 400) {
-        throw new Error('读取阿里云盘文件片段失败（HTTP ' + res.status + '）；请检查油猴 @connect 是否允许该 CDN 域名');
+      const origins = [];
+      const push = (o) => {
+        const v = String(o || '').replace(/\/+$/, '');
+        if (v && origins.indexOf(v) < 0) origins.push(v);
+      };
+      push(token.origin);
+      push('https://www.alipan.com');
+      push('https://www.aliyundrive.com');
+      if (!origins.length) push('https://www.alipan.com');
+
+      let lastErr;
+      for (const origin of origins) {
+        const referer = origin + '/';
+        try {
+          // 取直链和下载必须用同一个 Referer，否则 OSS V4 签名校验失败（403）
+          const url = await this.downloadUrl(token, fileId, referer);
+          const res = await this.request({
+            method: 'GET',
+            url,
+            headers: { Range: 'bytes=' + String(spec), Referer: referer },
+            responseType: 'arraybuffer',
+          });
+          if (res.status === 206 && res.response) {
+            if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
+            const digest = await crypto.subtle.digest('SHA-1', res.response);
+            let hex = '';
+            for (const b of new Uint8Array(digest)) hex += b.toString(16).padStart(2, '0');
+            return hex.toUpperCase();
+          }
+          let body = '';
+          try {
+            body = res.response ? new TextDecoder().decode(new Uint8Array(res.response)) : String(res.text || '');
+          } catch (_) {}
+          lastErr = new Error(
+            '阿里云盘 CDN 返回 HTTP ' + res.status + '（Referer=' + referer + '）' +
+            (body ? '：' + body.replace(/\s+/g, ' ').slice(0, 240) : '')
+          );
+        } catch (e) {
+          lastErr = e;
+        }
       }
-      if (res.status !== 206) {
-        throw new Error('阿里云盘 CDN 没有按 Range 返回（HTTP ' + res.status + '），无法计算二次校验哈希');
-      }
-      if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
-      const digest = await crypto.subtle.digest('SHA-1', res.response);
-      let hex = '';
-      for (const b of new Uint8Array(digest)) hex += b.toString(16).padStart(2, '0');
-      return hex.toUpperCase();
+      throw lastErr || new Error('无法读取阿里云盘文件片段');
     },
 
     async fileHash(token, fileId) {

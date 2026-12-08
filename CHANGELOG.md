@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.4] - 2026-12-08
+
+### Fixed
+
+- CDN 403 的根因是 OSS V4 签名绑定了**取直链时**的 Referer，而之前只在下载时带。现在取直链和 Range 下载使用同一个 Referer；并按 `token.origin` / `alipan.com` / `aliyundrive.com` 顺序重试。
+- GET 请求不再带 `Content-Type: application/json`。
+- 403 错误现在带 OSS 原始 XML 正文和使用的 Referer，可一次定位是哪一个签名头不匹配。
+
+### Tests
+
+- 新增端到端模拟用例：桩掉取直链与 CDN，模拟“Referer 不一致就 403”，验证一次命中；以及 `status: 7 → 再提交` 的完整秒传两轮流程。共 62 项。
+
 ## [0.7.3] - 2026-12-08
 
 ### Fixed

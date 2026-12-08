@@ -749,6 +749,62 @@ test('版本比较', () => {
     }
   });
 
+  await atest('阿里 Range：取直链与下载使用同一 Referer（模拟 OSS 签名）', async () => {
+    const orig = api.Aliyun.request;
+    let signedReferer = '';
+    let cdnCalls = 0;
+    const payload = new TextEncoder().encode('0123456789');
+    const digest = await crypto.subtle.digest('SHA-1', payload);
+    let expected = '';
+    for (const b of new Uint8Array(digest)) expected += b.toString(16).padStart(2, '0');
+    try {
+      api.Aliyun.request = async (o) => {
+        if (o.url.indexOf('/v2/file/get_download_url') >= 0) {
+          signedReferer = o.headers.Referer || '';
+          return { json: { url: 'https://cdn.example/file' }, status: 200, text: '' };
+        }
+        cdnCalls += 1;
+        if (o.headers.Referer !== signedReferer) {
+          return {
+            status: 403,
+            response: new TextEncoder().encode('<Error><Code>SignatureDoesNotMatch</Code></Error>').buffer,
+            text: '',
+          };
+        }
+        return { status: 206, response: payload.buffer, text: '' };
+      };
+      const got = await api.Aliyun.rangeSha1(
+        { access_token: 'AT', drive_id: 'D1', origin: 'https://www.aliyundrive.com' }, 'f1', '0-9'
+      );
+      assert.strictEqual(got, expected.toUpperCase());
+      assert.strictEqual(cdnCalls, 1);
+    } finally {
+      api.Aliyun.request = orig;
+    }
+  });
+
+  await atest('115 秒传：status 7 二次校验后再提交一次', async () => {
+    const orig = api.P115.initUpload;
+    const calls = [];
+    try {
+      api.P115.initUpload = async (file, cid, sk, sv) => {
+        calls.push({ sk, sv });
+        if (!sk) return { status: 7, sign_key: 'SK1', sign_check: '0-9' };
+        return { status: 2, file_id: 'fid' };
+      };
+      const r = await api.P115.rapidUpload(
+        { name: 'x.mkv', size: 100, hash: 'A'.repeat(40) }, '0', async () => 'ABC'
+      );
+      assert.strictEqual(r.ok, true);
+      assert.strictEqual(r.fileId, 'fid');
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[1].sk, 'SK1');
+      assert.strictEqual(calls[1].sv, 'ABC');
+    } finally {
+      api.P115.initUpload = orig;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();
