@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.6
+// @version      0.7.7
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.6';
+  const VERSION = '0.7.7';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1880,6 +1880,9 @@
         filename: file.name,
         filesize: size,
         fileid: sha1,
+        // 115 对“库里已存在”的文件要求带这两个字段，否则回 status 4 / sig invalid
+        preid: sha1,
+        quickid: sha1,
         target,
         sig,
         t: String(t),
@@ -1942,7 +1945,9 @@
         throw new RiskError(risk);
       }
       const msg = String(j.error || j.msg || j.message || j.statusmsg || '');
-      if (/sig\s*invalid/i.test(msg) && n + 1 < variants.length) {
+      // status 7（statuscode 701）虽然也写 sig invalid，但那是 sign_check 挑战，不是签名错误
+      const challenge = Number(j.status) === 7 || Number(j.statuscode) === 701;
+      if (!challenge && /sig\s*invalid/i.test(msg) && n + 1 < variants.length) {
         log('initupload sig invalid，切换签名变体 ' + (n + 1));
         return this.initUpload(file, cid, signKey, signVal, n + 1);
       }

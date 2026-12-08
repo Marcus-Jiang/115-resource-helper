@@ -879,6 +879,58 @@ test('版本比较', () => {
     }
   });
 
+  await atest('115 秒传：已存在文件带 preid/quickid，status 7 不误判为签名错误', async () => {
+    const origReq = api.P115._request;
+    const origInfo = api.P115.uploadInfo;
+    const origBuild = api.P115.buildPayload;
+    let calls = 0;
+    let payload = null;
+    const sha1 = 'C'.repeat(40);
+    async function encResponse(obj) {
+      const json = new TextEncoder().encode(JSON.stringify(obj));
+      const extra = [];
+      let n = json.length;
+      let token = 0;
+      if (n < 15) token = n << 4;
+      else {
+        token = 0xf0;
+        n -= 15;
+        while (n >= 255) { extra.push(255); n -= 255; }
+        extra.push(n);
+      }
+      const block = Uint8Array.from([token, ...extra, ...json]);
+      const framed = new Uint8Array(Math.ceil((block.length + 2) / 16) * 16);
+      framed[0] = block.length & 0xff;
+      framed[1] = block.length >> 8;
+      framed.set(block, 2);
+      return api.P115.aesEncrypt(framed, api.P115.AES_KEY, api.P115.AES_IV);
+    }
+    try {
+      api.P115.uploadInfo = async () => ({ user_id: '123456', userkey: 'abcKEY' });
+      api.P115.buildPayload = async function (...args) {
+        payload = await origBuild.apply(this, args);
+        return payload;
+      };
+      api.P115._request = async () => {
+        calls += 1;
+        const ct = await encResponse({
+          status: 7, statuscode: 701, statusmsg: 'sig invalid',
+          sign_key: 'SK', sign_check: '0-99',
+        });
+        return { status: 200, response: ct.buffer, text: '' };
+      };
+      const j = await api.P115.initUpload({ name: 'x.mkv', size: 100, hash: sha1 }, '0', '', '', 0);
+      assert.strictEqual(j.status, 7);
+      assert.strictEqual(calls, 1, 'status 7 不应触发变体重试');
+      assert.strictEqual(payload.preid, sha1);
+      assert.strictEqual(payload.quickid, sha1);
+    } finally {
+      api.P115._request = origReq;
+      api.P115.uploadInfo = origInfo;
+      api.P115.buildPayload = origBuild;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();

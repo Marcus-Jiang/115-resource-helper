@@ -1,6 +1,6 @@
 {
   "name": "115-resource-helper",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "private": true,
   "description": "Tampermonkey userscript: magnet/ed2k to 115 cloud download, Aliyun share transfer with SHA1 rapid upload to 115, low-risk scheduling and a file organizer.",
   "keywords": [

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.7] - 2026-12-08
+
+### Fixed
+
+- **真实账号实测定位**：`sig invalid` 的根因是 115 对「库里已存在」的文件要求在上传表单里带 `preid` 和 `quickid`；缺这两个字段直接回 `status: 4 / sig invalid`。现在两者都填完整 SHA1。
+- `status: 7` 的 `statusmsg` 同样是 `sig invalid`，但那是 `sign_check` 挑战（statuscode 701），不能再把它当签名错误去切换变体。
+- 用真实 115 cookie 验证：假哈希 → `status: 1`；真哈希修复前 → `status: 4 / sig invalid`；修复后 → `status: 7` 并返回 `sign_key` / `sign_check`。
+
+### Tests
+
+- 新增回归：已存在文件带 `preid`/`quickid`，且 `status: 7` 不触发变体重试。共 65 项。
+
 ## [0.7.6] - 2026-12-08
 
 ### Fixed
