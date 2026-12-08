@@ -182,12 +182,14 @@ POST https://api.aliyundrive.com/v2/file/get
 ```
 POST https://api.aliyundrive.com/v2/file/get_download_url
 Header: Authorization: Bearer <access_token>
-{ "drive_id": "...", "file_id": "...", "expire_sec": 600 }
-→ { "url": "https://bj29.cn-beijing.data.alicloudccp.com/...", "size": ..., "content_hash": "..." }
+        x-canary: client=windows,app=adrive,version=v6.0.0
+{ "drive_id": "...", "file_id": "...", "expire_sec": 14400 }
+→ { "url" | "encrypt_url" | "cdn_url": "https://bj29.cn-beijing.data.alicloudccp.com/...", ... }
 ```
 
 115 对 ≥1MB 的文件会返回 `status: 7` + `sign_check: "start-end"`。
-对该 `url` 发一个 `Range: bytes=start-end` 的 GET，响应 206 + ArrayBuffer，
+对该 `url` 发一个 `Range: bytes=start-end` 的 GET，并带上**取直链时的 Referer**
+（OSS V4 签名覆盖了它，通常是 `https://www.alipan.com/`），响应应为 206 + ArrayBuffer，
 算 SHA1 大写回传即可。`GM_xmlhttpRequest` 配合 `@connect *` 可以跨 CDN 域名读这段字节。
 
 > 直链有签名和时效；一次秒传流程现取现用，不要缓存。

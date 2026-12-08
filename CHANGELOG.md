@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.3] - 2026-12-08
+
+### Fixed
+
+- 115 的 `sign_check` 二次校验在取阿里云盘直链时失败：`get_download_url` 返回的字段可能是 `encrypt_url` / `cdn_url` 而不是 `url`，现在三者都接受。
+- 该接口需要 `x-canary: client=windows,app=adrive,version=v6.0.0` 才返回未限速直链；补上该头和 `application/json;charset=utf-8`。
+- OSS V4 签名绑定了取直链时的 Referer，Range 下载现在带上绑定域名的 Referer，并校验服务端确实返回 206。
+- 直链错误现在带原始 code / message，不再只显示「HTTP 200」。
+
 ## [0.7.2] - 2026-12-08
 
 ### Fixed

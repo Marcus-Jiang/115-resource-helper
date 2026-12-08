@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.2
+// @version      0.7.3
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.2';
+  const VERSION = '0.7.3';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1148,6 +1148,7 @@
           drive_id: String(j.default_drive_id || j.drive_id || ''),
           user_id: String(j.user_id || ''),
           user_name: String(j.user_name || j.nick_name || ''),
+          origin: (store.location && store.location.origin) || '',
           expire_at: 0,
           at: now(),
         };
@@ -1192,6 +1193,7 @@
         drive_id: String(j.default_drive_id || cur.drive_id || ''),
         user_id: String(j.user_id || cur.user_id || ''),
         user_name: String(j.user_name || cur.user_name || ''),
+        origin: cur.origin || '',
         expire_at: now() + Math.max(300, Number(j.expires_in) || 7200) * 1000 - 60000,
         at: now(),
       };
@@ -1456,29 +1458,47 @@
       const body = {
         drive_id: String(token.drive_id),
         file_id: String(fileId),
-        expire_sec: 600,
+        expire_sec: 14400,
       };
       const res = await this.request({
         method: 'POST',
         url: ALI.api + ALI.downloadUrl,
         data: JSON.stringify(body),
-        headers: this.headers(token),
+        headers: Object.assign(this.headers(token), {
+          // 桌面客户端形态，返回未限速的直链（参考 acgotaku/115、AList）
+          'x-canary': 'client=windows,app=adrive,version=v6.0.0',
+          'Content-Type': 'application/json;charset=utf-8',
+        }),
       });
       const j = res.json || {};
-      if (!j.url) throw new Error(this.errText(j, res, '获取阿里云盘下载直链失败'));
-      return String(j.url);
+      const url = String(j.url || j.encrypt_url || j.cdn_url || '');
+      if (!url) {
+        const detail = j.code || j.message ||
+          (res.text ? String(res.text).replace(/\s+/g, ' ').slice(0, 160) : '');
+        throw new Error('获取阿里云盘下载直链失败' +
+          (detail ? '：' + detail : '（HTTP ' + res.status + '，响应无 url/encrypt_url/cdn_url）'));
+      }
+      return url;
     },
 
     async rangeSha1(token, fileId, spec) {
       const url = await this.downloadUrl(token, fileId);
+      const origin = token.origin || 'https://www.alipan.com';
       const res = await this.request({
         method: 'GET',
         url,
-        headers: { Range: 'bytes=' + String(spec) },
+        headers: {
+          Range: 'bytes=' + String(spec),
+          // OSS V4 签名覆盖了获取直链时的 Referer，下载时必须原样带上
+          Referer: origin.replace(/\/+$/, '') + '/',
+        },
         responseType: 'arraybuffer',
       });
       if (!res.response || res.status >= 400) {
         throw new Error('读取阿里云盘文件片段失败（HTTP ' + res.status + '）；请检查油猴 @connect 是否允许该 CDN 域名');
+      }
+      if (res.status !== 206) {
+        throw new Error('阿里云盘 CDN 没有按 Range 返回（HTTP ' + res.status + '），无法计算二次校验哈希');
       }
       if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
       const digest = await crypto.subtle.digest('SHA-1', res.response);

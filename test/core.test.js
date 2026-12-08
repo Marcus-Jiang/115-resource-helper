@@ -725,6 +725,30 @@ test('版本比较', () => {
     assert.strictEqual(j.status, 1);
   });
 
+  await atest('阿里直链：兼容 encrypt_url/cdn_url 并带 x-canary', async () => {
+    const orig = api.Aliyun.request;
+    const calls = [];
+    const token = { access_token: 'AT', drive_id: 'D1', origin: 'https://www.alipan.com' };
+    try {
+      api.Aliyun.request = async (o) => {
+        calls.push(o);
+        return { json: { encrypt_url: 'https://cdn.example/x' }, status: 200, text: '' };
+      };
+      const u = await api.Aliyun.downloadUrl(token, 'f1');
+      assert.strictEqual(u, 'https://cdn.example/x');
+      assert.strictEqual(calls[0].headers['x-canary'], 'client=windows,app=adrive,version=v6.0.0');
+      assert.strictEqual(JSON.parse(calls[0].data).expire_sec, 14400);
+
+      api.Aliyun.request = async () => ({ json: { code: 'NotFound.FileId' }, status: 404, text: '' });
+      await assert.rejects(
+        () => api.Aliyun.downloadUrl(token, 'missing'),
+        /NotFound\.FileId/
+      );
+    } finally {
+      api.Aliyun.request = orig;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();
