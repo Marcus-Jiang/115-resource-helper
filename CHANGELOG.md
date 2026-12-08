@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.6] - 2026-12-08
+
+### Fixed
+
+- `sig invalid`：115 对秒传签名有时效（AList 的 115 驱动注释明确提到超时也会报这个错）。原来签名在 Scheduler 排队前就算好，发出去时已经过期；现在把 `t`/`sig`/`token`/`k_ec` 的计算移到拿到发送许可之后，紧贴请求。
+- 同时自动重试已知签名变体：毫秒时间戳 + p115client 公式、秒时间戳 + p115client 公式、毫秒 + 旧版双 fileid 公式。全部失败才报明确错误。
+- 请求出口改为 `P115._request`，便于端到端模拟测试。
+
+### Tests
+
+- 新增用例：首包返回 `sig invalid` 时自动切换变体并最终成功。共 64 项。
+
 ## [0.7.5] - 2026-12-08
 
 ### Fixed

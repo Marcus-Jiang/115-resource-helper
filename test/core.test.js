@@ -829,6 +829,56 @@ test('版本比较', () => {
     }
   });
 
+  await atest('115 秒传：sig invalid 自动重试签名变体', async () => {
+    const origReq = api.P115._request;
+    const origInfo = api.P115.uploadInfo;
+    const seen = [];
+
+    // 造一个 LZ4 字面块，再加密成 115 那种响应
+    async function encResponse(obj) {
+      const json = new TextEncoder().encode(JSON.stringify(obj));
+      const extra = [];
+      let n = json.length;
+      let token = 0;
+      if (n < 15) token = n << 4;
+      else {
+        token = 0xf0;
+        n -= 15;
+        while (n >= 255) { extra.push(255); n -= 255; }
+        extra.push(n);
+      }
+      const block = Uint8Array.from([token, ...extra, ...json]);
+      const framed = new Uint8Array(Math.ceil((block.length + 2) / 16) * 16);
+      framed[0] = block.length & 0xff;
+      framed[1] = block.length >> 8;
+      framed.set(block, 2);
+      return api.P115.aesEncrypt(framed, api.P115.AES_KEY, api.P115.AES_IV);
+    }
+
+    try {
+      api.P115.uploadInfo = async () => ({ user_id: '123456', userkey: 'abcKEY' });
+      api.P115._request = async (opts) => {
+        const kec = decodeURIComponent(opts.url.split('k_ec=')[1]);
+        seen.push(Buffer.from(kec, 'base64').readUInt32LE(20));
+        const payload = seen.length === 1
+          ? { status: -1, error: 'sig invalid' }
+          : { status: 2, file_id: 'ok' };
+        const ct = await encResponse(payload);
+        return { status: 200, response: ct.buffer, text: '' };
+      };
+      const r = await api.P115.initUpload(
+        { name: 'x.mkv', size: 100, hash: 'A'.repeat(40) }, '0', '', '', 0
+      );
+      assert.strictEqual(r.status, 2);
+      assert.strictEqual(seen.length, 2);
+      // k_ec 里的 4 字节时间字段会截断，这里只验证两次用了不同变体
+      assert.notStrictEqual(seen[0], seen[1]);
+    } finally {
+      api.P115._request = origReq;
+      api.P115.uploadInfo = origInfo;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();

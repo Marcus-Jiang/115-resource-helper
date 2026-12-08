@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.5
+// @version      0.7.6
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.5';
+  const VERSION = '0.7.6';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1710,6 +1710,9 @@
   }
 
   const P115 = {
+    // 可替换的请求出口，便于端到端模拟测试
+    _request: rawRequest,
+
     AES_KEY: p115HexBytes('fb1a19d652f5aaf7bc651d0f69bf422f'),
     AES_IV: p115HexBytes('69bf422f49960550a0ad44ec3446cb4c'),
     PUBKEY: p115HexBytes('1d030e80a178dceececda377de128d8ed9ddcf55ae61ed46ea121a1cfc81'),
@@ -1854,11 +1857,14 @@
     },
 
     // 负载构造拆出来，方便和 p115client 的 make_upload_payload 交叉验证
-    async buildPayload(file, cid, signKey, signVal, info, t) {
+    async buildPayload(file, cid, signKey, signVal, info, t, sigStyle) {
       const target = 'U_1_' + String(cid || 0);
       const sha1 = String(file.hash || '').toUpperCase();
       const size = String(Number(file.size) || 0);
-      const inner = await this.sha1Hex(`${info.user_id}${sha1}${target}0`);
+      const joined = sigStyle === 'legacy'
+        ? `${info.user_id}${sha1}${sha1}${target}0`
+        : `${info.user_id}${sha1}${target}0`;
+      const inner = await this.sha1Hex(joined);
       const sig = (await this.sha1Hex(`${info.userkey}${inner}000000`)).toUpperCase();
       const tail = p115Md5Hex(String(info.user_id));
       const token = p115Md5Hex(
@@ -1886,42 +1892,59 @@
       return payload;
     },
 
-    // 一次 initupload；signKey/signVal 为空表示首次请求
-    async initUpload(file, cid, signKey, signVal, retried) {
+    // 一次 initupload。115 对秒传有时效，sig 必须紧贴发送时刻计算。
+    // 如果报 sig invalid，自动尝试已知的时间单位 / 签名拼接变体。
+    async initUpload(file, cid, signKey, signVal, attempt) {
+      const n = Number(attempt) || 0;
+      const variants = [
+        { unit: 'ms', sig: 'p115' },
+        { unit: 's', sig: 'p115' },
+        { unit: 'ms', sig: 'legacy' },
+      ];
+      if (n >= variants.length) {
+        return { status: -1, error: 'sig invalid（已尝试全部已知签名变体）' };
+      }
+      const variant = variants[n];
       const info = await this.uploadInfo();
-      const t = Math.floor(now() / 1000);
-      const payload = await this.buildPayload(file, cid, signKey, signVal, info, t);
-      const form = Object.keys(payload)
-        .filter((k) => payload[k] !== '' && payload[k] !== undefined && payload[k] !== null)
-        .sort()
-        .map((k) => p115QuotePlus(k) + '=' + p115QuotePlus(payload[k]))
-        .join('&');
-      const body = await this.aesEncrypt(p115Utf8Bytes(form + '&'), this.AES_KEY, this.AES_IV);
-      const url = 'https://uplb.115.com/4.0/initupload.php?k_ec=' + encodeURIComponent(this.encodeToken(t));
-      const res = await api({
-        method: 'POST',
-        url,
-        data: body.buffer,
-        binary: true,
-        responseType: 'arraybuffer',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Referer: 'https://uplb.115.com/',
-          'User-Agent': 'Mozilla/5.0 115disk/' + this.APPVER + ' 115Browser/' + this.APPVER +
-            ' 115wangpan_android/' + this.APPVER,
-        },
-        label: 'initupload',
-      });
-      // p115client 记录过这个接口偶尔返回 401，重试一次即可
-      if (res.status === 401 && !retried) {
-        log('initupload 401, retry once');
-        return this.initUpload(file, cid, signKey, signVal, true);
+      const res = await Scheduler.enqueue(async () => {
+        // 关键：签名、token、k_ec 都在拿到发送许可后再算，不能提前算好排队等待
+        const t = variant.unit === 'ms' ? now() : Math.floor(now() / 1000);
+        const payload = await this.buildPayload(file, cid, signKey, signVal, info, t, variant.sig);
+        const form = Object.keys(payload)
+          .filter((k) => payload[k] !== '' && payload[k] !== undefined && payload[k] !== null)
+          .sort()
+          .map((k) => p115QuotePlus(k) + '=' + p115QuotePlus(payload[k]))
+          .join('&');
+        const body = await this.aesEncrypt(p115Utf8Bytes(form + '&'), this.AES_KEY, this.AES_IV);
+        const url = 'https://uplb.115.com/4.0/initupload.php?k_ec=' + encodeURIComponent(this.encodeToken(t));
+        return this._request({
+          method: 'POST',
+          url,
+          data: body.buffer,
+          binary: true,
+          responseType: 'arraybuffer',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Referer: 'https://uplb.115.com/',
+            'User-Agent': 'Mozilla/5.0 115disk/' + this.APPVER + ' 115Browser/' + this.APPVER +
+              ' 115wangpan_android/' + this.APPVER,
+          },
+          timeout: 30000,
+        });
+      }, { label: 'initupload' });
+      if (res.status === 401 && n + 1 < variants.length) {
+        return this.initUpload(file, cid, signKey, signVal, n + 1);
       }
       const j = await this.decodeResponse(res.response, res.status);
       const risk = parseRisk(j, '');
       if (risk) {
         handleRisk(risk);
         throw new RiskError(risk);
+      }
+      const msg = String(j.error || j.msg || j.message || j.statusmsg || '');
+      if (/sig\s*invalid/i.test(msg) && n + 1 < variants.length) {
+        log('initupload sig invalid，切换签名变体 ' + (n + 1));
+        return this.initUpload(file, cid, signKey, signVal, n + 1);
       }
       return j;
     },
