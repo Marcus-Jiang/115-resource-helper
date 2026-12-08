@@ -703,6 +703,28 @@ test('版本比较', () => {
     assert.strictEqual(j.status, 1);
   });
 
+  await atest('115 秒传：块对齐无填充 + 12 字节尾巴的响应可解出', async () => {
+    // JSON 13 字节 → LZ4 块 14 字节 → framed 16 字节，正好块对齐，服务端不加 PKCS7
+    const json = new TextEncoder().encode('{"status":1 }');
+    assert.strictEqual(json.length, 13);
+    const block = new Uint8Array(14);
+    block[0] = 13 << 4;
+    block.set(json, 1);
+    const framed = new Uint8Array(16);
+    framed[0] = 14;
+    framed[1] = 0;
+    framed.set(block, 2);
+    const k = await crypto.subtle.importKey('raw', api.P115.AES_KEY, { name: 'AES-CBC' }, false, ['encrypt']);
+    const full = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-CBC', iv: api.P115.AES_IV }, k, framed
+    ));
+    const raw = full.subarray(0, 16); // 无填充的 CBC 密文 = 第一个块
+    const withTail = new Uint8Array(28); // 16 字节密文 + 12 字节尾巴
+    withTail.set(raw);
+    const j = await api.P115.decodeResponse(withTail.buffer, 200);
+    assert.strictEqual(j.status, 1);
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.1
+// @version      0.7.2
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.1';
+  const VERSION = '0.7.2';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1690,8 +1690,27 @@
     async aesDecrypt(data, key, iv) {
       if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法读取 115 响应');
       const k = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['decrypt']);
-      const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, k, data));
-      return p115Unpad(plain);
+      try {
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, k, data));
+        return p115Unpad(plain);
+      } catch (e) {
+        // 115 在明文刚好块对齐时不补 PKCS7，WebCrypto 会强制校验并抛 OperationError。
+        // 追加一个「解密后正好是完整填充块」的密文块，让 WebCrypto 正常剥掉它。
+        if (data.length === 0 || data.length % 16) throw e;
+        const pad = new Uint8Array(16).fill(16);
+        const prev = data.length >= 16 ? data.subarray(data.length - 16) : new Uint8Array(iv);
+        const target = new Uint8Array(16);
+        for (let i = 0; i < 16; i += 1) target[i] = pad[i] ^ prev[i];
+        const kEnc = await crypto.subtle.importKey('raw', key, { name: 'AES-CBC' }, false, ['encrypt']);
+        const enc = new Uint8Array(await crypto.subtle.encrypt(
+          { name: 'AES-CBC', iv: new Uint8Array(16) }, kEnc, target
+        ));
+        const appended = new Uint8Array(data.length + 16);
+        appended.set(data);
+        appended.set(enc.subarray(0, 16), data.length);
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, k, appended));
+        return p115Unpad(plain);
+      }
     },
 
     // k_ec：公钥 + 时间戳 + CRC32。p115client 的随机字节全 0，服务端接受。

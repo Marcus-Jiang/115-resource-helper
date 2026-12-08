@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.2] - 2026-12-08
+
+### Fixed
+
+- 115 的 initupload 响应是「密文 + 12 字节尾巴」，且**明文刚好块对齐时不补 PKCS7**。WebCrypto 的 AES-CBC 解密强制校验填充，导致每个文件都报 `OperationError`。现在先截到块对齐，再在解密失败时追加一个合成填充块，实现宽松剥填充。
+- 按 `xzb177/Aetrix-Emby-Portal` issue #1580 的活体结论修复；UA 已在 0.7.1 中对齐为 app 形态，避免 `status=4 / 403 / 请升级到最新版本`。
+- 新增回归用例：16 字节无填充密文 + 12 字节尾巴必须能解出 JSON。
+
 ## [0.7.1] - 2026-12-08
 
 ### Fixed
