@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.5] - 2026-12-08
+
+### Fixed
+
+- `crypto.subtle.digest` 报「provided value is not of type ArrayBuffer or ArrayBufferView」：油猴在 `responseType: 'arraybuffer'` 下可能返回 latin1 字符串而不是 ArrayBuffer。新增统一的 `rawBytes()` 转换，115 响应解密和阿里云盘 Range 哈希都走它。
+- 新增回归用例：Range 响应以 latin1 字符串返回时仍能算出正确 SHA1。
+
 ## [0.7.4] - 2026-12-08
 
 ### Fixed

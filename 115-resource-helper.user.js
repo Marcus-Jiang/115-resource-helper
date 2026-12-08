@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.4
+// @version      0.7.5
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.4';
+  const VERSION = '0.7.5';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -193,6 +193,18 @@
       node.append(c instanceof Node ? c : document.createTextNode(String(c)));
     }
     return node;
+  }
+
+  function rawBytes(value) {
+    const tag = Object.prototype.toString.call(value);
+    if (tag === '[object ArrayBuffer]') return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (typeof value === 'string') {
+      const out = new Uint8Array(value.length);
+      for (let i = 0; i < value.length; i += 1) out[i] = value.charCodeAt(i) & 0xff;
+      return out;
+    }
+    return new Uint8Array(0);
   }
 
   function log(...args) {
@@ -1508,16 +1520,17 @@
             headers: { Range: 'bytes=' + String(spec), Referer: referer },
             responseType: 'arraybuffer',
           });
-          if (res.status === 206 && res.response) {
+          const bytes = rawBytes(res.response);
+          if (res.status === 206 && bytes.length) {
             if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
-            const digest = await crypto.subtle.digest('SHA-1', res.response);
+            const digest = await crypto.subtle.digest('SHA-1', bytes);
             let hex = '';
             for (const b of new Uint8Array(digest)) hex += b.toString(16).padStart(2, '0');
             return hex.toUpperCase();
           }
           let body = '';
           try {
-            body = res.response ? new TextDecoder().decode(new Uint8Array(res.response)) : String(res.text || '');
+            body = bytes.length ? new TextDecoder().decode(bytes) : String(res.text || '');
           } catch (_) {}
           lastErr = new Error(
             '阿里云盘 CDN 返回 HTTP ' + res.status + '（Referer=' + referer + '）' +
@@ -1804,20 +1817,8 @@
     },
 
     async decodeResponse(ab, status) {
-      let bytes;
-      const tag = Object.prototype.toString.call(ab);
-      try {
-        if (tag === '[object ArrayBuffer]') bytes = new Uint8Array(ab);
-        else if (ArrayBuffer.isView(ab)) bytes = new Uint8Array(ab.buffer, ab.byteOffset, ab.byteLength);
-        else if (typeof ab === 'string') {
-          // 老版油猴可能把二进制响应当 latin1 字符串返回
-          bytes = new Uint8Array(ab.length);
-          for (let i = 0; i < ab.length; i += 1) bytes[i] = ab.charCodeAt(i) & 0xff;
-        }
-        else throw new Error('未知响应类型 ' + tag);
-      } catch (e) {
-        throw new Error('115 响应不是二进制（' + (e.message || e) + '），HTTP ' + status);
-      }
+      const bytes = rawBytes(ab);
+      if (!bytes.length) throw new Error('115 响应为空，HTTP ' + status);
 
       // p115client 的 content_maybe_decrypt：接口偶尔直接返回明文 JSON，尤其是报错时
       const isSpace = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;

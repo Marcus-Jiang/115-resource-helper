@@ -805,6 +805,30 @@ test('版本比较', () => {
     }
   });
 
+  await atest('阿里 Range：油猴把二进制响应当 latin1 字符串返回也能算 SHA1', async () => {
+    const orig = api.Aliyun.request;
+    const payload = new TextEncoder().encode('0123456789');
+    let binaryString = '';
+    for (const b of payload) binaryString += String.fromCharCode(b);
+    try {
+      api.Aliyun.request = async (o) => {
+        if (o.url.indexOf('/v2/file/get_download_url') >= 0) {
+          return { json: { url: 'https://cdn.example/x' }, status: 200, text: '' };
+        }
+        return { status: 206, response: binaryString, text: '' };
+      };
+      const got = await api.Aliyun.rangeSha1(
+        { access_token: 'AT', drive_id: 'D1', origin: 'https://www.alipan.com' }, 'f1', '0-9'
+      );
+      const digest = await crypto.subtle.digest('SHA-1', payload);
+      let expected = '';
+      for (const b of new Uint8Array(digest)) expected += b.toString(16).padStart(2, '0');
+      assert.strictEqual(got, expected.toUpperCase());
+    } finally {
+      api.Aliyun.request = orig;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();
