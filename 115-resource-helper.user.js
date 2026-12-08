@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.0
+// @version      0.7.1
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.0';
+  const VERSION = '0.7.1';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1741,15 +1741,52 @@
       return this._info;
     },
 
-    async decodeResponse(ab) {
+    async decodeResponse(ab, status) {
+      let bytes;
+      const tag = Object.prototype.toString.call(ab);
       try {
-        let bytes = new Uint8Array(ab);
-        bytes = bytes.subarray(0, bytes.length - (bytes.length % 16));
-        const plain = await this.aesDecrypt(bytes, this.AES_KEY, this.AES_IV);
+        if (tag === '[object ArrayBuffer]') bytes = new Uint8Array(ab);
+        else if (ArrayBuffer.isView(ab)) bytes = new Uint8Array(ab.buffer, ab.byteOffset, ab.byteLength);
+        else if (typeof ab === 'string') {
+          // 老版油猴可能把二进制响应当 latin1 字符串返回
+          bytes = new Uint8Array(ab.length);
+          for (let i = 0; i < ab.length; i += 1) bytes[i] = ab.charCodeAt(i) & 0xff;
+        }
+        else throw new Error('未知响应类型 ' + tag);
+      } catch (e) {
+        throw new Error('115 响应不是二进制（' + (e.message || e) + '），HTTP ' + status);
+      }
+
+      // p115client 的 content_maybe_decrypt：接口偶尔直接返回明文 JSON，尤其是报错时
+      const isSpace = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
+      let end = bytes.length - 1;
+      while (end >= 0 && isSpace(bytes[end])) end -= 1;
+      let start = 0;
+      while (start <= end && isSpace(bytes[start])) start += 1;
+      const first = start <= end ? bytes[start] : 0;
+      const last = end >= 0 ? bytes[end] : 0;
+      const looksJson = end > start && (
+        (first === 0x7b && last === 0x7d) ||
+        (first === 0x5b && last === 0x5d) ||
+        (first === 0x22 && last === 0x22)
+      );
+      if (looksJson) {
+        try {
+          return JSON.parse(new TextDecoder().decode(bytes.subarray(start, end + 1)));
+        } catch (_) {}
+      }
+
+      try {
+        const cut = bytes.subarray(0, bytes.length - (bytes.length % 16));
+        const plain = await this.aesDecrypt(cut, this.AES_KEY, this.AES_IV);
         const text = new TextDecoder().decode(p115Lz4Decompress(plain));
         return JSON.parse(text);
       } catch (e) {
-        throw new Error('115 响应解密失败，上传协议可能已变更：' + (e.message || e));
+        const peek = new TextDecoder().decode(bytes.subarray(0, Math.min(120, bytes.length)));
+        throw new Error(
+          '115 响应解密失败（HTTP ' + status + '，长度 ' + bytes.length + '）：' +
+          (e.message || e) + '；响应开头: ' + peek
+        );
       }
     },
 
@@ -1769,6 +1806,8 @@
         appid: '0',
         appversion: this.APPVER,
         userid: info.user_id,
+        userkey: info.userkey,
+        topupload: 'true',
         filename: file.name,
         filesize: size,
         fileid: sha1,
@@ -1785,7 +1824,7 @@
     },
 
     // 一次 initupload；signKey/signVal 为空表示首次请求
-    async initUpload(file, cid, signKey, signVal) {
+    async initUpload(file, cid, signKey, signVal, retried) {
       const info = await this.uploadInfo();
       const t = Math.floor(now() / 1000);
       const payload = await this.buildPayload(file, cid, signKey, signVal, info, t);
@@ -1794,7 +1833,7 @@
         .sort()
         .map((k) => p115QuotePlus(k) + '=' + p115QuotePlus(payload[k]))
         .join('&');
-      const body = await this.aesEncrypt(p115Utf8Bytes(form), this.AES_KEY, this.AES_IV);
+      const body = await this.aesEncrypt(p115Utf8Bytes(form + '&'), this.AES_KEY, this.AES_IV);
       const url = 'https://uplb.115.com/4.0/initupload.php?k_ec=' + encodeURIComponent(this.encodeToken(t));
       const res = await api({
         method: 'POST',
@@ -1804,11 +1843,18 @@
         responseType: 'arraybuffer',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          Referer: 'https://115.com/',
+          Referer: 'https://uplb.115.com/',
+          'User-Agent': 'Mozilla/5.0 115disk/' + this.APPVER + ' 115Browser/' + this.APPVER +
+            ' 115wangpan_android/' + this.APPVER,
         },
         label: 'initupload',
       });
-      const j = await this.decodeResponse(res.response);
+      // p115client 记录过这个接口偶尔返回 401，重试一次即可
+      if (res.status === 401 && !retried) {
+        log('initupload 401, retry once');
+        return this.initUpload(file, cid, signKey, signVal, true);
+      }
+      const j = await this.decodeResponse(res.response, res.status);
       const risk = parseRisk(j, '');
       if (risk) {
         handleRisk(risk);

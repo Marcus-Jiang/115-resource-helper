@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.1] - 2026-12-08
+
+### Fixed
+
+- 115 `initupload` 有时直接返回明文 JSON（p115client 的 `content_maybe_decrypt` 就是为这个准备的），旧版本无条件解密会抛 `OperationError`。现在先识别明文再解密。
+- 兼容老版油猴把二进制响应当作 latin1 字符串返回的情况。
+- 遇到 HTTP 401 时自动重试一次（p115client 记录过这个接口的偶发 401）。
+- 解密失败时错误里带上 HTTP 状态码、响应长度和响应开头片段，便于定位协议变更或风控页面。
+- 请求体补上 `userkey` / `topupload` 与结尾的 `&`，`Referer` / `User-Agent` 与 p115client 对齐。
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

@@ -681,6 +681,28 @@ test('版本比较', () => {
     assert.notStrictEqual(p2.token, p.token);
   });
 
+  await atest('115 秒传：接口返回明文 JSON 时不再误解密', async () => {
+    const raw = new TextEncoder().encode(' \n {"status":2,"file_id":"f1"} \n');
+    const j = await api.P115.decodeResponse(raw.buffer, 200);
+    assert.strictEqual(j.status, 2);
+    assert.strictEqual(j.file_id, 'f1');
+  });
+
+  await atest('115 秒传：密文响应仍能解出 JSON', async () => {
+    // 短 JSON，字面长度 < 15，单个 LZ4 字面块即可表示
+    const json = new TextEncoder().encode('{"status":1}');
+    const block = new Uint8Array(json.length + 1);
+    block[0] = json.length << 4;
+    block.set(json, 1);
+    const framed = new Uint8Array(block.length + 2);
+    framed[0] = block.length & 0xff;
+    framed[1] = block.length >> 8;
+    framed.set(block, 2);
+    const ct = await api.P115.aesEncrypt(framed, api.P115.AES_KEY, api.P115.AES_IV);
+    const j = await api.P115.decodeResponse(ct.buffer, 200);
+    assert.strictEqual(j.status, 1);
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();
