@@ -2,7 +2,7 @@
 
 > 选中或复制磁力链接，一键推送到 115 云下载；低频轮询任务，下载完成后整理文件夹名、文件名和垃圾文件。
 
-![version](https://img.shields.io/badge/version-0.7.8-blue)
+![version](https://img.shields.io/badge/version-0.8.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-5.x-orange)
 [![安装脚本](https://img.shields.io/badge/%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-Tampermonkey-2f6fed)](https://ghproxy.net/https://raw.githubusercontent.com/Marcus-Jiang/115-resource-helper/main/115-resource-helper.user.js)
@@ -24,6 +24,7 @@
 - **阿里云盘分享转存**：粘贴 `www.alipan.com/s/…` 或 `www.aliyundrive.com/s/…`（可带提取码），解析后勾选条目，在阿里云盘服务端一键复制到自己网盘——不经过本机、不耗上行带宽。选中或复制分享链接时，页面会直接弹出「打开阿里转存」提示。
 - **哈希清单**：转存完成后自动生成「文件名 / 大小 / SHA1」清单，一键复制。
 - **秒传直达 115**：点一下「转存到 115（秒传）」，用清单里的 SHA1 走 115 上传接口，命中即零上行；≥1MB 的文件会自动从阿里云盘读取 115 指定的那一小段字节完成二次校验。
+- **保留目录结构**：秒传时在 115 下按阿里云盘里的相对路径创建对应文件夹，不会变成一堆散落文件。
 
 ## 安装
 
@@ -253,7 +254,7 @@ docs/ROADMAP.md               后续计划
 docs/PUBLISHING.md            GitHub 发布清单
 docs/demo.html                截图用演示页（模拟数据）
 docs/images/                  README 截图
-test/core.test.js             纯函数测试（66 项）
+test/core.test.js             纯函数测试（68 项）
 test/ui.html                  UI 冒烟测试页
 scripts/set-repo.mjs          替换 GitHub 占位符
 .github/workflows/ci.yml      CI：语法检查 + 单元测试

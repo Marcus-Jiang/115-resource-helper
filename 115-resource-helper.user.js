@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.8
+// @version      0.8.0
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.8';
+  const VERSION = '0.8.0';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -924,6 +924,19 @@
       return String(id);
     },
 
+    // 在指定目录下保证 relPath 的各级子目录存在，返回最后一级 cid
+    async ensureSubPath(cid, relPath) {
+      const parts = String(relPath || '').split('/').map((x) => x.trim()).filter(Boolean).slice(0, -1);
+      let parent = String(cid || '0');
+      for (const part of parts) {
+        const listed = await this.listFolderFresh(parent);
+        const found = (listed || []).find((e) => e.isFolder && e.name === part);
+        if (found) parent = found.id;
+        else parent = await this.mkdir(part, parent);
+      }
+      return parent;
+    },
+
     async listFolderFresh(cid, opts) {
       this.clearFolderCache(cid);
       return this.listFolder(cid, opts);
@@ -1095,33 +1108,23 @@
   };
 
   // 阿里云盘请求队列：串行 + 260ms 间隔，避免短时间打爆接口。
+  // 阿里云盘请求：最多 6 并发，发起间隔 80ms。严格串行会让并发读片段退化成排队。
   const AliQueue = {
-    q: [],
-    busy: false,
+    active: 0,
+    limit: 6,
     lastAt: 0,
-    gap: 260,
+    gap: 80,
 
-    enqueue(fn) {
-      return new Promise((resolve, reject) => {
-        this.q.push({ fn, resolve, reject });
-        this.pump();
-      });
-    },
-
-    async pump() {
-      if (this.busy) return;
-      this.busy = true;
+    async enqueue(fn) {
+      while (this.active >= this.limit) await sleep(30);
+      const wait = this.lastAt + this.gap - now();
+      if (wait > 0) await sleep(wait);
+      this.active += 1;
+      this.lastAt = now();
       try {
-        while (this.q.length) {
-          const wait = this.lastAt + this.gap - now();
-          if (wait > 0) await sleep(wait);
-          const item = this.q.shift();
-          if (!item) break;
-          this.lastAt = now();
-          try { item.resolve(await item.fn()); } catch (e) { item.reject(e); }
-        }
+        return await fn();
       } finally {
-        this.busy = false;
+        this.active -= 1;
       }
     },
   };
@@ -1446,23 +1449,24 @@
     // 递归收集目标目录下的文件，用于生成哈希清单
     async collectManifest(token, rootId, maxFiles, withHash) {
       const files = [];
-      let dirs = [rootId];
+      let dirs = [{ id: rootId, prefix: '' }];
       let hash = withHash !== false;
       for (let depth = 0; depth < 6 && dirs.length && files.length < maxFiles; depth += 1) {
         const next = [];
-        for (const dir of dirs) {
+        for (const cur of dirs) {
           if (files.length >= maxFiles) break;
           let items;
           try {
-            items = await this.listFolder(token, dir, hash);
+            items = await this.listFolder(token, cur.id, hash);
           } catch (e) {
             if (!hash) throw e;
             hash = false;
-            items = await this.listFolder(token, dir, false);
+            items = await this.listFolder(token, cur.id, false);
           }
           for (const it of items) {
-            if (it.isFolder) next.push(it.id);
-            else if (files.length < maxFiles) files.push(it);
+            const rel = cur.prefix ? cur.prefix + '/' + it.name : it.name;
+            if (it.isFolder) next.push({ id: it.id, prefix: rel });
+            else if (files.length < maxFiles) files.push(Object.assign({}, it, { relPath: rel }));
           }
         }
         dirs = next;
@@ -1506,6 +1510,7 @@
         const v = String(o || '').replace(/\/+$/, '');
         if (v && origins.indexOf(v) < 0) origins.push(v);
       };
+      push(this._preferredOrigin);
       push(token.origin);
       push('https://www.alipan.com');
       push('https://www.aliyundrive.com');
@@ -1525,6 +1530,9 @@
           });
           const bytes = rawBytes(res.response);
           if (res.status === 206 && bytes.length) {
+            // 这个域名可用，后续文件（包括下次运行）直接用它，省掉一次 403 往返
+            this._preferredOrigin = origin;
+            Store.set('aliyunPreferredOrigin', origin);
             if (!crypto || !crypto.subtle) throw new Error('当前页面不是 HTTPS，无法计算 SHA1');
             const digest = await crypto.subtle.digest('SHA-1', bytes);
             let hex = '';
@@ -1555,6 +1563,38 @@
       });
       const j = res.json || {};
       return String(j.content_hash || '');
+    },
+  };
+
+  // 115 上传接口自己的限速（AList 的 115 驱动默认约 2 r/s），不与 webapi 共用 1.2s 间隔
+  const P115Queue = {
+    q: [],
+    busy: false,
+    lastAt: 0,
+    gap: 350,
+
+    enqueue(fn) {
+      return new Promise((resolve, reject) => {
+        this.q.push({ fn, resolve, reject });
+        this.pump();
+      });
+    },
+
+    async pump() {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        while (this.q.length) {
+          const wait = this.lastAt + this.gap - now();
+          if (wait > 0) await sleep(wait);
+          const item = this.q.shift();
+          if (!item) break;
+          this.lastAt = now();
+          try { item.resolve(await item.fn()); } catch (e) { item.reject(e); }
+        }
+      } finally {
+        this.busy = false;
+      }
     },
   };
 
@@ -1724,6 +1764,7 @@
     APPVER: '36.2.28',
     _info: null,
     _infoAt: 0,
+    _preferredOrigin: Store.get('aliyunPreferredOrigin', ''),
 
     hexBytes: p115HexBytes,
     bytesHex: p115BytesHex,
@@ -1912,7 +1953,7 @@
       }
       const variant = variants[n];
       const info = await this.uploadInfo();
-      const res = await Scheduler.enqueue(async () => {
+      const res = await P115Queue.enqueue(async () => {
         // 关键：签名、token、k_ec 都在拿到发送许可后再算，不能提前算好排队等待
         const t = variant.unit === 'ms' ? now() : Math.floor(now() / 1000);
         const payload = await this.buildPayload(file, cid, signKey, signVal, info, t, variant.sig);
@@ -1937,7 +1978,7 @@
           },
           timeout: 30000,
         });
-      }, { label: 'initupload' });
+      });
       if (res.status === 401 && n + 1 < variants.length) {
         return this.initUpload(file, cid, signKey, signVal, n + 1);
       }
@@ -2422,14 +2463,18 @@
           bindBtn
         ),
         list,
-        h('div', { class: 'alihead' },
+        this.els.aliManifestHead = h('div', { class: 'alihead', hidden: true },
           h('span', { text: '哈希清单（文件名 / 大小 / SHA1）' }),
           copyBtn
         ),
+        this.els.aliManifestHead,
         manifest,
-        h('div', { class: 'alihead' }, h('span', { text: '115 秒传结果' })),
+        this.els.aliResultsHead = h('div', { class: 'alihead', hidden: true },
+          h('span', { text: '115 秒传结果' })
+        ),
+        this.els.aliResultsHead,
         results,
-        h('div', { class: 'hint', text: '转存在阿里云盘服务端完成，不经过本机、不耗流量。转存到 115 走秒传：命中则 0 上行；≥1MB 的文件会要求读取一小段源字节做二次校验。' })
+        h('div', { class: 'hint', text: '转存在阿里云盘服务端完成，不经过本机、不耗流量。转存到 115 走秒传：命中则 0 上行；会按阿里云盘里的目录结构在 115 下创建对应文件夹。' })
       );
     },
 
@@ -2546,9 +2591,10 @@
       if (!box) return;
       box.textContent = '';
       const list = (this.aliState && this.aliState.manifest) || [];
+      if (this.els.aliManifestHead) this.els.aliManifestHead.hidden = !list.length;
       for (const f of list) {
         box.appendChild(h('div', { class: 'alirow' },
-          h('span', { class: 'nm', text: f.name, title: f.name }),
+          h('span', { class: 'nm', text: f.relPath || f.name, title: f.relPath || f.name }),
           h('span', { class: 'sz', text: fmtBytes(f.size) }),
           h('span', {
             class: 'hs',
@@ -2680,6 +2726,7 @@
       if (!box) return;
       box.textContent = '';
       const list = (this.aliState && this.aliState.uploadResults) || [];
+      if (this.els.aliResultsHead) this.els.aliResultsHead.hidden = !list.length;
       for (const r of list) {
         box.appendChild(h('div', { class: 'alirow' },
           h('span', { class: 'nm', text: r.name, title: r.name }),
@@ -2700,36 +2747,104 @@
         this.aliSetStatus('清单里没有可用的 SHA1 / 文件 id，无法秒传', 'error');
         return;
       }
-      const cid = String(Store.get('defaultCid', '') || '0');
+      const rootCid = String(Store.get('defaultCid', '') || '0');
       this.aliBusy = true;
       this.els.aliPushBtn.disabled = true;
+      const started = now();
       const results = [];
+      let aborted = false;
       try {
         const token = await Aliyun.token();
-        for (let i = 0; i < files.length; i += 1) {
+        const tasks = [];
+        const dirCidCache = new Map([['', rootCid]]);
+
+        // 阶段 1：按原目录结构准备 115 目录，并串行做首次 initupload
+        for (let i = 0; i < files.length && !aborted; i += 1) {
           const f = files[i];
-          this.aliSetStatus('秒传 ' + (i + 1) + '/' + files.length + '：' + f.name);
-          let r;
-          try {
-            r = await P115.rapidUpload(f, cid, async (spec) => Aliyun.rangeSha1(token, f.id, spec));
-          } catch (e) {
-            r = { ok: false, reason: e.message || '秒传请求失败' };
+          const rel = String(f.relPath || f.name || '');
+          const relDir = rel.indexOf('/') >= 0 ? rel.split('/').slice(0, -1).join('/') : '';
+          this.aliSetStatus('检查 ' + (i + 1) + '/' + files.length + '：' + f.name);
+          let cid = dirCidCache.get(relDir);
+          if (cid === undefined) {
+            cid = await Pan115.ensureSubPath(rootCid, relDir);
+            dirCidCache.set(relDir, cid);
           }
-          results.push({
-            name: f.name,
-            ok: !!r.ok,
-            text: r.ok ? '已秒传到 115' : r.reason,
-          });
+          let j;
+          try {
+            j = await P115.initUpload(f, cid, '', '', 0);
+          } catch (e) {
+            j = { status: -1, statusmsg: e.message || '秒传请求失败' };
+          }
+          const msg = String(j.statusmsg || j.error || j.message || '');
+          if (/911|验证/.test(msg)) {
+            aborted = true;
+            results.push({ name: rel, ok: false, text: '115 要求验证，已暂停' });
+            break;
+          }
+          tasks.push({ f, cid, rel, j });
+        }
+
+        // 阶段 2：二次校验要读源文件字节，这一步并发跑（115 侧仍串行）
+        const challenges = tasks.filter((t) => Number(t.j.status) === 7);
+        if (challenges.length) {
+          this.aliSetStatus('二次校验 ' + challenges.length + ' 个文件…');
+          const fetchOne = async (t) => {
+            try {
+              t.val = await Aliyun.rangeSha1(token, t.f.id, t.j.sign_check);
+            } catch (e) {
+              t.rangeError = e.message || '读取源文件字节失败';
+            }
+          };
+          // 第一个先跑，顺便探测出可用的 Referer；其余的就能跳过 403 那次往返
+          await fetchOne(challenges[0]);
+          const rest = challenges.slice(1);
+          let cursor = 0;
+          const worker = async () => {
+            while (cursor < rest.length && !aborted) {
+              await fetchOne(rest[cursor++]);
+            }
+          };
+          const count = Math.min(6, Math.max(1, rest.length));
+          const workers = [];
+          for (let i = 0; i < count; i += 1) workers.push(worker());
+          await Promise.all(workers);
+        }
+
+        // 阶段 3：串行提交二次校验结果
+        for (let i = 0; i < tasks.length && !aborted; i += 1) {
+          const t = tasks[i];
+          this.aliSetStatus('提交 ' + (i + 1) + '/' + tasks.length + '：' + t.f.name);
+          let r;
+          if (t.rangeError) {
+            r = { ok: false, reason: t.rangeError };
+          } else if (Number(t.j.status) === 7) {
+            try {
+              const j2 = await P115.initUpload(t.f, t.cid, t.j.sign_key, t.val, 0);
+              r = Number(j2.status) === 2
+                ? { ok: true, pickcode: j2.pickcode }
+                : { ok: false, reason: j2.statusmsg || j2.error || ('status ' + j2.status) };
+            } catch (e) {
+              r = { ok: false, reason: e.message || '二次提交失败' };
+            }
+          } else if (Number(t.j.status) === 2) {
+            r = { ok: true, pickcode: t.j.pickcode };
+          } else {
+            r = {
+              ok: false,
+              reason: t.j.statusmsg || t.j.error || t.j.message || ('status ' + t.j.status),
+            };
+          }
+          results.push({ name: t.rel, ok: !!r.ok, text: r.ok ? '已秒传' : r.reason });
           st.uploadResults = results;
           this.renderAliUploadResults();
-          if (!r.ok && /911|验证/.test(r.reason || '')) break;
         }
         Store.set('aliyunUploadResults', results);
         const ok = results.filter((x) => x.ok).length;
+        const seconds = Math.max(1, Math.round((now() - started) / 1000));
         this.aliSetStatus(
-          '115 秒传完成：成功 ' + ok + ' / ' + results.length +
+          '115 秒传完成：成功 ' + ok + ' / ' + results.length + '，用时 ' + seconds + ' 秒' +
           (ok < results.length ? '；未命中的文件需要真实上传' : ''),
-          ok === results.length ? 'success' : 'warn'
+          aborted || ok < results.length ? 'warn' : 'success'
         );
       } catch (e) {
         this.aliSetStatus(e.message || '秒传失败', 'error');
@@ -3055,7 +3170,7 @@
       this.els.aliSec.hidden = name !== 'ali';
       this.els.tasksSec.hidden = name !== 'tasks';
       this.els.setSec.hidden = name !== 'settings';
-      if (name === 'ali') this.renderAliState();
+      if (name === 'ali') { this.renderPath(); this.renderAliState(); }
       if (name === 'settings') {
         this.renderSettings();
         }

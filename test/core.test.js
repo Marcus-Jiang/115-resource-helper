@@ -941,6 +941,49 @@ test('版本比较', () => {
     assert.strictEqual(res.status, 206);
   });
 
+  await atest('阿里清单保留相对路径（用于还原文件夹结构）', async () => {
+    const orig = api.Aliyun.listFolder;
+    try {
+      api.Aliyun.listFolder = async (token, id) => {
+        if (id === 'root') {
+          return [
+            { id: 'd1', name: '子目录', size: 0, isFolder: true, hash: '' },
+            { id: 'f0', name: 'a.mkv', size: 10, isFolder: false, hash: 'A'.repeat(40) },
+          ];
+        }
+        return [{ id: 'f1', name: 'b.mkv', size: 20, isFolder: false, hash: 'B'.repeat(40) }];
+      };
+      const files = await api.Aliyun.collectManifest({ drive_id: 'D' }, 'root', 50, true);
+      assert.strictEqual(files.length, 2);
+      assert.strictEqual(files[0].relPath, 'a.mkv');
+      assert.strictEqual(files[1].relPath, '子目录/b.mkv');
+    } finally {
+      api.Aliyun.listFolder = orig;
+    }
+  });
+
+  await atest('115 按相对路径复用/创建子目录', async () => {
+    const origList = api.Pan115.listFolderFresh;
+    const origMkdir = api.Pan115.mkdir;
+    const calls = [];
+    try {
+      api.Pan115.listFolderFresh = async (cid) => {
+        calls.push('list:' + cid);
+        return cid === '0' ? [{ id: 'c1', name: 'A', isFolder: true, name: 'A' }] : [];
+      };
+      api.Pan115.mkdir = async (name, pid) => {
+        calls.push('mkdir:' + name + '@' + pid);
+        return 'new-' + name;
+      };
+      const id = await api.Pan115.ensureSubPath('0', 'A/B/file.mkv');
+      assert.strictEqual(id, 'new-B');
+      assert.strictEqual(calls.filter((x) => x.indexOf('mkdir:') === 0).join(','), 'mkdir:B@c1');
+    } finally {
+      api.Pan115.listFolderFresh = origList;
+      api.Pan115.mkdir = origMkdir;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();

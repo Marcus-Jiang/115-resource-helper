@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.8.0] - 2026-12-09
+
+### Added / Changed
+
+- 秒传保留目录结构：哈希清单记录每个文件相对分享根目录的路径，推送时在 115 目标目录下按该路径创建子文件夹，不再把所有文件平铺到目标目录。
+- 提速：115 上传改用专用队列（350ms 间隔），不再和 webapi 共用 1.2s 串行节奏；`sign_check` 的源文件读取改为三阶段流程（首次检查 → 并发读字节 → 串行提交），并发上限 6。
+- 记下可用的阿里云盘 CDN Referer 并持久化，避免每个文件都先撞一次 403 再重试。
+- UI：切到「阿里」标签时刷新 115 目标目录；空清单/空结果不再占位；清单显示相对路径；状态栏显示总用时。
+
+### Measured
+
+- 7 个文件的只读阶段实测从 43.5 秒降到 20.7 秒（首次 init 8.2s + 并发 Range 12.5s），加上二次提交约 29 秒。
+
+### Tests
+
+- 新增 2 项：清单相对路径、115 子目录复用/创建。共 68 项。
+
 ## [0.7.8] - 2026-12-08
 
 ### Fixed
