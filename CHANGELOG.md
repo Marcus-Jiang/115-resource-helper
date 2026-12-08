@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.7.8] - 2026-12-08
+
+### Fixed
+
+- `aliRequest` 没有把 `responseType` 传给 `rawRequest`，导致 `sign_check` 的 Range 请求拿不到 ArrayBuffer，二次校验一直失败。现在完整透传。
+- **真实账号端到端验证通过**：从阿里云盘自己网盘里的文件取 SHA1 → 115 `initupload` 返回 `status: 7` → 按 `sign_check` 读阿里云盘字节段算出 `sign_val` → 二次提交返回 `status: 2`，三个文件都拿到 pickcode。
+
+### Tests
+
+- 新增回归：`aliRequest` 必须透传 `responseType`。共 66 项。
+
 ## [0.7.7] - 2026-12-08
 
 ### Fixed

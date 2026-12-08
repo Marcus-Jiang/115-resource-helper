@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.7.7
+// @version      0.7.8
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.7.7';
+  const VERSION = '0.7.8';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1126,14 +1126,17 @@
     },
   };
 
-  function aliRequest(opts) {
-    return AliQueue.enqueue(() => rawRequest({
+  function aliRequest(opts, requestFn) {
+    const send = requestFn || rawRequest;
+    return AliQueue.enqueue(() => send({
       method: opts.method || 'POST',
       url: opts.url,
       data: opts.data,
       headers: opts.data
         ? Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {})
         : Object.assign({}, opts.headers || {}),
+      responseType: opts.responseType || '',
+      binary: !!opts.binary,
       timeout: opts.timeout || 30000,
     }));
   }
@@ -4970,7 +4973,7 @@
 
   // ---------------------------------------------------------------- exports (debug)
 
-  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, sanitizeName, P115, p115Md5Hex, p115Crc32, p115Lz4Decompress, p115Pkcs7 };
+  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, aliRequest, sanitizeName, P115, p115Md5Hex, p115Crc32, p115Lz4Decompress, p115Pkcs7 };
 
   // ---------------------------------------------------------------- boot
 

@@ -38,7 +38,7 @@ vm.runInContext(script, sandbox, { filename: '115-resource-helper.user.js' });
 
 const api = sandbox.window.__RH115__;
 if (!api) throw new Error('脚本没有导出 __RH115__');
-const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, sanitizeName, P115 } = api;
+const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, Aliyun, aliRequest, sanitizeName, P115 } = api;
 
 let passed = 0;
 function test(name, fn) {
@@ -929,6 +929,16 @@ test('版本比较', () => {
       api.P115.uploadInfo = origInfo;
       api.P115.buildPayload = origBuild;
     }
+  });
+
+  await atest('阿里请求队列透传 responseType（Range 必须拿到二进制）', async () => {
+    let captured = null;
+    const res = await api.aliRequest(
+      { method: 'GET', url: 'https://cdn.example/x', responseType: 'arraybuffer' },
+      async (o) => { captured = o; return { status: 206, response: new ArrayBuffer(2), text: '' }; }
+    );
+    assert.strictEqual(captured.responseType, 'arraybuffer');
+    assert.strictEqual(res.status, 206);
   });
 
   console.log(`
