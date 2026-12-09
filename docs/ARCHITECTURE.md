@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the internal structure of `115-resource-helper.user.js` (v0.8.0). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
+This document describes the internal structure of `115-resource-helper.user.js` (v0.8.1). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
 
 ## Data flow
 
@@ -165,5 +165,5 @@ A plan is a plain object:
 ## Testing
 
 - `test/core.test.js` exercises pure functions: link parsing, name cleanup, classification, plans, modes, subtitle protection.
-- `test/ui.html` stubs GM APIs and renders the panel, picker, task filters, and preview for visual checks.
+- `test/ui.html` stubs GM APIs and renders the panel, picker, task filters, the preview, and the Aliyun tab (`?view=ali`) for visual checks.
 - CI runs syntax checking and pure-function tests on Node 22.

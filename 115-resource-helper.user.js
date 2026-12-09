@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.8.0
+// @version      0.8.1
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.8.0';
+  const VERSION = '0.8.1';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -2222,6 +2222,116 @@
     .previewpre { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 50vh; overflow: auto; color: #cbd5e1; background: #0b1220; border: 1px solid #22304a; border-radius: 8px; padding: 10px; margin: 8px 0 0; }
     .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
     .alihead {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin: 12px 0 6px; color: #94a3b8; font-size: 12px;
+    }
+    .alihead .btn { padding: 3px 8px; font-size: 11px; }
+    .alicount { color: #64748b; font-size: 11px; }
+    .alibindrow {
+      display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+      color: #94a3b8; font-size: 12px;
+    }
+    .alibindrow .alibind { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .alibindrow .alibind.on { color: #86efac; }
+    .alibindrow .alibind.off { color: #f59e0b; }
+    .alibindrow .btn { padding: 3px 8px; font-size: 11px; }
+    .alilist { display: grid; gap: 4px; max-height: 190px; overflow: auto; }
+    .alilist.small { max-height: 150px; }
+    .alirow {
+      display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; font-size: 12px; color: #cbd5e1;
+      padding: 5px 8px; background: #111c33; border: 1px solid #1e293b; border-radius: 6px;
+    }
+    .alirow .top { display: flex; gap: 6px; align-items: center; flex: 1 1 100%; min-width: 0; }
+    .alirow input[type=checkbox] { width: auto; margin: 0; }
+    .alirow .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .alirow .sz { color: #94a3b8; font-size: 11px; white-space: nowrap; }
+    .alirow .meta { display: flex; gap: 6px; flex: 1 1 100%; min-width: 0; color: #64748b; font-size: 11px; }
+    .alirow .hs { font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .alirow .st { flex: 1; min-width: 0; word-break: break-all; line-height: 1.45; }
+    .alirow.ok .st { color: #86efac; }
+    .alirow.bad .st { color: #fca5a5; }
+    .modal, .picker {
+      width: 460px; max-width: calc(100vw - 32px); max-height: 78vh;
+      background: #0f172a; border: 1px solid #334155; border-radius: 14px;
+      box-shadow: 0 24px 60px rgba(0,0,0,.55); display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal .content { padding: 16px; overflow: auto; }
+    .modal h3 { margin: 0 0 8px; font-size: 15px; }
+    .modal p { margin: 0 0 10px; color: #cbd5e1; font-size: 13px; }
+    .modal ul { margin: 0 0 12px; padding-left: 18px; color: #cbd5e1; font-size: 13px; }
+    .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+    .picker .crumbs {
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px;
+      border-bottom: 1px solid #22304a; font-size: 12px; color: #94a3b8;
+    }
+    .picker .crumbs button { background: transparent; border: 0; color: #60a5fa; padding: 2px 4px; }
+    .picker .crumbs button:hover { text-decoration: underline; }
+    .picker .list { overflow: auto; max-height: 44vh; padding: 6px 8px; }
+    .dirrow {
+      display: flex; align-items: center; gap: 8px; padding: 8px;
+      border-radius: 8px; cursor: pointer;
+    }
+    .dirrow:hover { background: #17233a; }
+    .dirrow .ico { width: 18px; text-align: center; color: #60a5fa; }
+    .dirrow .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .picker .newrow {
+      display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #22304a;
+    }
+    .picker .newrow input { flex: 1; }
+    .picker footer {
+      display: flex; gap: 8px; justify-content: flex-end;
+      padding: 10px 12px; border-top: 1px solid #22304a;
+    }
+    .empty { color: #64748b; text-align: center; padding: 24px 12px; font-size: 12px; }
+    .toasts {
+      position: fixed; right: 24px; top: 24px; display: flex; flex-direction: column;
+      gap: 8px; max-width: min(340px, calc(100vw - 48px));
+    }
+    .toast {
+      background: #111c33; border: 1px solid #334155; border-left: 3px solid #3b82f6;
+      border-radius: 10px; padding: 10px 12px; box-shadow: 0 12px 30px rgba(0,0,0,.4);
+      font-size: 12px; color: #e5e7eb; display: flex; gap: 10px; align-items: center;
+      animation: rh115-slidein .18s ease-out;
+    }
+    .toast.success { border-left-color: #22c55e; }
+    .toast.warn { border-left-color: #f59e0b; }
+    .toast.error { border-left-color: #ef4444; }
+    .toast .msg { flex: 1; }
+    .toast .act {
+      background: #1e293b; border: 1px solid #334155; color: #bfdbfe;
+      border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap;
+    }
+    @keyframes rh115-slidein { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .ball .badge.task { background: #22c55e; left: -4px; right: auto; }
+    .tasklist { display: flex; flex-direction: column; gap: 8px; }
+    .taskcard { background: #111c33; border: 1px solid #22304a; border-radius: 10px; padding: 10px; }
+    .taskhead { display: flex; gap: 8px; align-items: center; }
+    .tasktitle { flex: 1; font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .taskstate { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: #1e293b; color: #94a3b8; white-space: nowrap; }
+    .taskstate.ready { background: #14532d; color: #86efac; }
+    .taskstate.organized { background: #1e3a8a; color: #bfdbfe; }
+    .taskstate.failed, .taskstate.timeout { background: #7f1d1d; color: #fecaca; }
+    .taskstate.pending, .taskstate.checking { background: #78350f; color: #fde68a; }
+    .taskmeta { color: #64748b; font-size: 11px; margin-top: 5px; }
+    .taskmeta.warn { color: #fbbf24; }
+    .taskmeta.success { color: #86efac; }
+    .taskactions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .taskactions .btn { padding: 4px 9px; font-size: 11px; }
+    .filterrow { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+    .filterbtn { background: transparent; border: 1px solid #334155; color: #94a3b8; border-radius: 999px; padding: 3px 10px; font-size: 11px; cursor: pointer; }
+    .filterbtn.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    .filterrow .btn { margin-left: auto; padding: 3px 9px; font-size: 11px; }
+    .previewstats { color: #cbd5e1; font-size: 12px; background: #111c33; border: 1px solid #22304a; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+    .previewsec { margin: 12px 0 6px; color: #94a3b8; font-size: 12px; font-weight: 600; }
+    .previewwarn { color: #fbbf24; font-size: 12px; margin: 6px 0; }
+    .previewrow { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; border-bottom: 1px solid #1e293b; font-size: 12px; }
+    .previewrow input[type=checkbox] { margin-top: 3px; }
+    .previewrow .pname { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .previewrow .pmeta { color: #64748b; font-size: 11px; white-space: nowrap; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid #22304a; }
+    .previewpre { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 50vh; overflow: auto; color: #cbd5e1; background: #0b1220; border: 1px solid #22304a; border-radius: 8px; padding: 10px; margin: 8px 0 0; }
+    .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+    .alihead {
       display: flex; align-items: center; justify-content: space-between;
       margin: 14px 0 6px; color: #94a3b8; font-size: 12px;
     }
@@ -2407,18 +2517,33 @@
         placeholder: 'https://www.alipan.com/s/xxxxxxxx\n提取码: abcd',
         spellcheck: 'false',
       });
+      ta.style.minHeight = '64px';
       const target = h('input', { type: 'text', placeholder: '/115搬运' });
       const split = h('input', { type: 'checkbox' });
       const parseBtn = h('button', { class: 'btn primary block', type: 'button', text: '解析分享', onclick: () => this.aliParse() });
       const saveBtn = h('button', { class: 'btn primary block', type: 'button', text: '保存到阿里云盘', hidden: true, onclick: () => this.aliSave() });
+      const pushBtn = h('button', { class: 'btn primary block', type: 'button', text: '转存到 115（秒传）', hidden: true, onclick: () => this.aliPush115() });
+      const copyBtn = h('button', { class: 'btn', type: 'button', text: '复制', hidden: true, onclick: () => this.aliCopyManifest() });
+      const bindBtn = h('button', { class: 'btn', type: 'button', text: '绑定', onclick: () => this.aliBind() });
       const status = h('div', { class: 'status' });
       const list = h('div', { class: 'alilist' });
       const manifest = h('div', { class: 'alilist' });
-      const copyBtn = h('button', { class: 'btn', type: 'button', text: '复制哈希清单', hidden: true, onclick: () => this.aliCopyManifest() });
-      const bindBtn = h('button', { class: 'btn', type: 'button', text: '绑定阿里云盘', onclick: () => this.aliBind() });
-      const pushBtn = h('button', { class: 'btn primary block', type: 'button', text: '转存到 115（秒传）', hidden: true, onclick: () => this.aliPush115() });
-      const results = h('div', { class: 'alilist' });
+      const results = h('div', { class: 'alilist small' });
       const ali115Path = h('span', { class: 'path empty', text: '未设置目录' });
+      const bindText = h('span', { class: 'alibind off', text: '未绑定' });
+      const listHead = h('div', { class: 'alihead', hidden: true },
+        h('span', { text: '分享内容' }),
+        h('span', { class: 'alicount' })
+      );
+      const manifestHead = h('div', { class: 'alihead', hidden: true },
+        h('span', { text: '哈希清单（文件名 / 大小 / SHA1）' }),
+        h('span', { class: 'alicount' }),
+        copyBtn
+      );
+      const resultsHead = h('div', { class: 'alihead', hidden: true },
+        h('span', { text: '115 秒传结果' }),
+        h('span', { class: 'alicount' })
+      );
 
       target.value = String(Store.get('aliyunTargetPath', '/115搬运') || '/115搬运');
       split.checked = Store.get('aliyunSplitFolder', true) !== false;
@@ -2430,11 +2555,16 @@
       this.els.aliSaveBtn = saveBtn;
       this.els.aliStatus = status;
       this.els.aliList = list;
+      this.els.aliListHead = listHead;
       this.els.aliManifest = manifest;
+      this.els.aliManifestHead = manifestHead;
       this.els.aliCopyBtn = copyBtn;
       this.els.aliPushBtn = pushBtn;
       this.els.aliResults = results;
+      this.els.aliResultsHead = resultsHead;
       this.els.ali115PathText = ali115Path;
+      this.els.aliBindText = bindText;
+
       const savedManifest = Store.get('aliyunManifest', []);
       if (Array.isArray(savedManifest) && savedManifest.length) {
         this.aliState.manifest = savedManifest;
@@ -2444,7 +2574,12 @@
       this.aliState.uploadResults = Store.get('aliyunUploadResults', []) || [];
 
       return h('section', { hidden: true },
-        this.field('阿里云盘分享链接', ta, '支持 www.alipan.com/s/… 与 www.aliyundrive.com/s/…，可带 ?pwd= 或「提取码: xxxx」，一行一个。'),
+        h('div', { class: 'alibindrow' },
+          h('span', { text: '阿里云盘' }),
+          bindText,
+          bindBtn
+        ),
+        this.field('分享链接', ta, '支持 www.alipan.com/s/… 与 www.aliyundrive.com/s/…，一行一个。'),
         this.field('保存到阿里云盘', target, '文件夹路径，不存在会自动创建。'),
         h('label', { class: 'checkrow' }, split, h('span', { text: '每个分享单独建子文件夹（推荐）' })),
         this.field('115 目标目录',
@@ -2452,27 +2587,17 @@
             ali115Path,
             h('button', { class: 'btn', type: 'button', text: '更改', onclick: () => UI.openPicker() })
           ),
-          '秒传命中的文件会直接出现在 115 的这个目录里。'
+          '按阿里云盘里的目录结构建到这里。'
         ),
         parseBtn,
         saveBtn,
         pushBtn,
         status,
-        h('div', { class: 'alihead' },
-          h('span', { text: '分享内容' }),
-          bindBtn
-        ),
+        listHead,
         list,
-        this.els.aliManifestHead = h('div', { class: 'alihead', hidden: true },
-          h('span', { text: '哈希清单（文件名 / 大小 / SHA1）' }),
-          copyBtn
-        ),
-        this.els.aliManifestHead,
+        manifestHead,
         manifest,
-        this.els.aliResultsHead = h('div', { class: 'alihead', hidden: true },
-          h('span', { text: '115 秒传结果' })
-        ),
-        this.els.aliResultsHead,
+        resultsHead,
         results,
         h('div', { class: 'hint', text: '转存在阿里云盘服务端完成，不经过本机、不耗流量。转存到 115 走秒传：命中则 0 上行；会按阿里云盘里的目录结构在 115 下创建对应文件夹。' })
       );
@@ -2496,6 +2621,7 @@
       try {
         if (Aliyun.isAliHost()) Aliyun.capturePageToken();
         const tok = await Aliyun.token(true);
+        this.renderAliBind();
         this.aliSetStatus('已绑定：' + (tok.user_name || tok.user_id || '阿里云盘'), 'success');
       } catch (e) {
         this.aliSetStatus(e.message || '绑定失败', 'error');
@@ -2560,7 +2686,24 @@
       }
     },
 
+    renderAliBind() {
+      const el = this.els.aliBindText;
+      if (!el) return;
+      const cur = Aliyun.stored();
+      if (cur && cur.user_name) {
+        el.textContent = cur.user_name;
+        el.className = 'alibind on';
+      } else if (cur) {
+        el.textContent = '已绑定';
+        el.className = 'alibind on';
+      } else {
+        el.textContent = '未绑定';
+        el.className = 'alibind off';
+      }
+    },
+
     renderAliState() {
+      this.renderAliBind();
       this.renderAliList();
       this.renderAliManifest();
       this.renderAliUploadResults();
@@ -2571,6 +2714,11 @@
       if (!box) return;
       box.textContent = '';
       const items = (this.aliState && this.aliState.items) || [];
+      if (this.els.aliListHead) {
+        this.els.aliListHead.hidden = !items.length;
+        const cnt = this.els.aliListHead.querySelector('.alicount');
+        if (cnt) cnt.textContent = items.length ? '（' + items.length + '）' : '';
+      }
       const shareIds = new Set(items.map((i) => i.shareId));
       const multi = shareIds.size > 1;
       for (const it of items) {
@@ -2579,9 +2727,11 @@
         cb.addEventListener('change', () => { it.checked = cb.checked; });
         const label = multi ? it.shareName + ' / ' + it.name : it.name;
         box.appendChild(h('div', { class: 'alirow' },
-          cb,
-          h('span', { class: 'nm', text: (it.isFolder ? '📁 ' : '') + label, title: label }),
-          h('span', { class: 'sz', text: it.isFolder ? '文件夹' : fmtBytes(it.size) })
+          h('div', { class: 'top' },
+            cb,
+            h('span', { class: 'nm', text: (it.isFolder ? '📁 ' : '') + label, title: label }),
+            h('span', { class: 'sz', text: it.isFolder ? '文件夹' : fmtBytes(it.size) })
+          )
         ));
       }
     },
@@ -2591,16 +2741,24 @@
       if (!box) return;
       box.textContent = '';
       const list = (this.aliState && this.aliState.manifest) || [];
-      if (this.els.aliManifestHead) this.els.aliManifestHead.hidden = !list.length;
+      if (this.els.aliManifestHead) {
+        this.els.aliManifestHead.hidden = !list.length;
+        const cnt = this.els.aliManifestHead.querySelector('.alicount');
+        if (cnt) cnt.textContent = list.length ? '（' + list.length + '）' : '';
+      }
       for (const f of list) {
         box.appendChild(h('div', { class: 'alirow' },
-          h('span', { class: 'nm', text: f.relPath || f.name, title: f.relPath || f.name }),
-          h('span', { class: 'sz', text: fmtBytes(f.size) }),
-          h('span', {
-            class: 'hs',
-            text: f.hash ? f.hash.slice(0, 10) + '…' : '无哈希',
-            title: f.hash || '阿里云盘未返回该文件的 content_hash',
-          })
+          h('div', { class: 'top' },
+            h('span', { class: 'nm', text: f.relPath || f.name, title: f.relPath || f.name }),
+            h('span', { class: 'sz', text: fmtBytes(f.size) })
+          ),
+          h('div', { class: 'meta' },
+            h('span', {
+              class: 'hs',
+              text: f.hash ? f.hash : '无哈希（阿里云盘未返回 content_hash）',
+              title: f.hash || '阿里云盘未返回该文件的 content_hash',
+            })
+          )
         ));
       }
     },
@@ -2726,15 +2884,23 @@
       if (!box) return;
       box.textContent = '';
       const list = (this.aliState && this.aliState.uploadResults) || [];
-      if (this.els.aliResultsHead) this.els.aliResultsHead.hidden = !list.length;
+      if (this.els.aliResultsHead) {
+        this.els.aliResultsHead.hidden = !list.length;
+        const cnt = this.els.aliResultsHead.querySelector('.alicount');
+        if (cnt) cnt.textContent = list.length ? '（' + list.length + '）' : '';
+      }
       for (const r of list) {
-        box.appendChild(h('div', { class: 'alirow' },
-          h('span', { class: 'nm', text: r.name, title: r.name }),
-          h('span', {
-            class: 'hs',
-            text: r.ok ? '✓ 已秒传' : '✗ ' + (r.text || '失败'),
-            title: r.text || '',
-          })
+        box.appendChild(h('div', { class: 'alirow ' + (r.ok ? 'ok' : 'bad') },
+          h('div', { class: 'top' },
+            h('span', { class: 'nm', text: r.name, title: r.name })
+          ),
+          h('div', { class: 'meta' },
+            h('span', {
+              class: 'st',
+              text: r.ok ? '✓ 已秒传到 115' : '✗ ' + (r.text || '失败'),
+              title: r.text || '',
+            })
+          )
         ));
       }
     },

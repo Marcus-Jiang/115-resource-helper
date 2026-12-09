@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.8.1] - 2026-12-09
+
+### Fixed
+
+- 「阿里」标签页的表头节点被重复加进子节点列表，实际渲染时表头会跑到对应列表下面，视觉顺序错乱。已重写该区块，先建节点再拼树。
+- 哈希清单与秒传结果行改成两行式：名称 + 大小一行，SHA1 / 状态单独一行。错误文字不再被硬裁掉半截，可以换行显示。
+- 分享链接输入框高度从 92px 降到 64px，顶部表单在一屏内放得下。
+- 绑定状态单独一行显示账号名；三个列表表头带条目数，空时整段隐藏。
+- `test/ui.html` 新增 `?view=ali`，可在无头浏览器里截图「阿里」标签页（本次 UI 修复即用它验证）。
+
 ## [0.8.0] - 2026-12-09
 
 ### Added / Changed
