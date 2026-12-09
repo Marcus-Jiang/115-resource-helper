@@ -7,6 +7,9 @@
 - **P3**: name cleanup, junk classification, preview, batch delete, per-file rename, manual organize of any directory, resource modes, subtitle protection, series sample/extras rules.
 - **P4 (phase 1)**: Aliyun share parse → server-side save to own Aliyun drive → SHA1 manifest in the panel.
 - **P5**: 115 rapid upload from that manifest; `sign_check` via Aliyun Range read; result list.
+- **P6**: folder structure preserved on the 115 side (`relPath` + `ensureSubPath`), three-phase push with
+  concurrent sign_check reads, dedicated 115 upload queue, persisted CDN Referer, Aliyun tab UI rebuilt
+  and verified via headless screenshots of `test/ui.html?view=ali`.
 
 ## Next (P4 candidates)
 

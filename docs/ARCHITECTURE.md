@@ -111,22 +111,28 @@ Aliyun.collectManifest    recursive own-drive listing, content_hash = SHA1
 Phase 2 continues from the manifest:
 
 ```
-manifest (name / size / sha1 / Aliyun file_id)
+manifest (relPath / size / sha1 / Aliyun file_id)
       │
-      ▼
-P115.rapidUpload          POST uplb.115.com/4.0/initupload.php
-      │                   AES-CBC body, LZ4 response
-      ├─ status 2 → 秒传成功（0 上行）
-      ├─ status 7 → Aliyun.downloadUrl + Range read → SHA1 → 再提交一次
-      └─ status 1 → 未命中，需要真实上传
+      ▼  三阶段推送（aliPush115）
+阶段1  Pan115.ensureSubPath(relPath)   在 115 目标目录下复用/创建子文件夹
+       P115.initUpload(file, cid)      串行（P115Queue，350ms）
+       ├─ status 2 → 秒传成功（0 上行）
+       ├─ status 7 → 记下 sign_key / sign_check
+       └─ status 1 → 未命中，需要真实上传
+阶段2  Aliyun.rangeSha1               按 sign_check Range 读源文件字节，最多 6 并发
+阶段3  P115.initUpload(..., sign_val) 串行提交，status 2 即成功
 ```
+
+115 侧要求：库里已存在的文件必须在表单里带 `preid` / `quickid`，否则 `status: 4 / sig invalid`；
+`status: 7` 的 `statusmsg` 也是 `sig invalid`（那是 sign_check 挑战），不能当签名错误重试。
+`t` / `sig` / `token` / `k_ec` 在拿到发送许可之后才计算，避免签名过期。
 
 The crypto constants are the precomputed fixed key pair from `p115client/p115cipher`, so no P-224
 arithmetic is needed in the browser. `crypto.subtle` supplies SHA-1 and AES-CBC; MD5, CRC32, PKCS7
 and LZ4 block decompression are implemented in plain JS inside `P115`.
 
 Aliyun calls never touch the 115 `Scheduler`: a 115 `911` must not block the Aliyun side, and Aliyun
-has no risk state of its own. `AliQueue` serialises them with a 260 ms gap instead.
+has no risk state of its own. `AliQueue` handles them with up to 6 concurrent requests and an 80 ms start gap instead.
 
 The Aliyun token is captured from the logged-in page (`localStorage.token`) when the script runs on
 `*.aliyundrive.com` / `*.alipan.com`, or via the Tampermonkey menu command. It is refreshed through

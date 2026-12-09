@@ -3,7 +3,7 @@
 > 来源：`liupan1890/aliyunpan` 的 ADrive SDK 文档与 `src/renderer/aliapi/*`、`gaozhangmin/boxplayer` 的 `providerTransfers.ts` / `aliyunHttp.mjs` / `scansame.ts`。
 > 这些都是**网页版同款接口**，不是阿里云盘开放平台。接口随版本变动，失效时优先对照这里。
 
-## 本项目（0.7.0）用到的接口
+## 本项目（0.8.1）用到的接口
 
 | 用途 | 接口 |
 |---|---|
@@ -209,8 +209,11 @@ Header: Authorization: Bearer <access_token>
 
 ## 9. 频率与限制
 
-- 本项目阿里云盘请求走独立的 `AliQueue`，串行 + 260ms 间隔，**不占用 115 的请求配额**，
-  115 的 `911` 也不会阻塞这里。
+- 本项目阿里云盘请求走独立的 `AliQueue`，**最多 6 并发、发起间隔 80ms**，不占用 115 的请求配额；
+  115 的 `911` 不会阻塞这里。严格串行会让 `sign_check` 的并发读片段退化成排队，实测 7 个文件
+  从 43.5 秒降到 20.7 秒。
+- 第一次成功的 CDN Referer 会持久化（`aliyunPreferredOrigin`），后续文件和下次运行直接用它，
+  省掉一次 403 往返。
 - 阿里云盘免费账号的分享转存有次数上限（社区实测约 300 次/年），批量搬运前留意。
 - 分享直链下载对非会员有限速；本项目不走直链，转存是服务端操作。
 
