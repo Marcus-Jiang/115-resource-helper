@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.9.1
+// @version      0.9.2
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.9.1';
+  const VERSION = '0.9.2';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -1342,17 +1342,27 @@
       return '';
     },
 
-    // 逐级解析 /a/b/c，缺失的层级用 createWithFolders 建出来
+    // 逐级解析 /a/b/c：先按名字列父目录找，找不到再建。
+    // 不用 get_by_path：它对中文路径偶尔返回父目录，会导致重复建出 (1)(2)。
     async ensurePath(token, path) {
       const parts = String(path || '').split('/').map((s) => s.trim()).filter(Boolean);
       let parent = 'root';
-      let acc = '';
       for (const part of parts) {
-        acc += '/' + part;
-        let id = await this.getByPath(token, acc);
+        let id = '';
+        try {
+          const items = await this.listFolder(token, parent, false);
+          const hit = items.find((it) => it.isFolder && it.name === part);
+          if (hit) id = hit.id;
+        } catch (_) {}
         if (!id) id = await this.makeFolder(token, parent, part);
-        if (!id) id = await this.getByPath(token, acc);
-        if (!id) throw new Error('创建阿里云盘文件夹失败：' + acc);
+        if (!id) {
+          try {
+            const again = await this.listFolder(token, parent, false);
+            const hit = again.find((it) => it.isFolder && it.name === part);
+            if (hit) id = hit.id;
+          } catch (_) {}
+        }
+        if (!id) throw new Error('创建阿里云盘文件夹失败：' + part);
         parent = id;
       }
       return parent;
@@ -1373,7 +1383,7 @@
 
     // 服务端复制：不经过本机，不耗流量
     async copyFiles(token, shareId, shareToken, toParentId, fileIds) {
-      const out = { ok: [], failed: [], async: 0 };
+      const out = { ok: [], failed: [], async: 0, copied: [] };
       for (let i = 0; i < fileIds.length; i += 50) {
         const ids = fileIds.slice(i, i + 50);
         const requests = ids.map((id) => ({
@@ -1406,6 +1416,9 @@
           if (status >= 200 && status < 300) {
             if (body.async_task_id) out.async += 1;
             out.ok.push(String(r.id));
+            if (body.file_id) {
+              out.copied.push({ srcId: String(r.id), id: String(body.file_id), async: !!body.async_task_id });
+            }
           } else {
             out.failed.push({
               id: String(r.id),
@@ -2503,6 +2516,11 @@
     .alirow .meta { display: flex; gap: 6px; flex: 1 1 100%; min-width: 0; color: #64748b; font-size: 11px; }
     .alirow .hs { font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .alirow .st { flex: 1; min-width: 0; word-break: break-all; line-height: 1.45; }
+    .alimore {
+      width: 100%; padding: 6px 8px; margin-top: 2px; background: #0b1220; color: #93c5fd;
+      border: 1px dashed #334155; border-radius: 6px; font-size: 11px; cursor: pointer;
+    }
+    .alimore:hover { background: #111c33; }
     .alirow.ok .st { color: #86efac; }
     .alirow.bad .st { color: #fca5a5; }
     .modal, .picker {
@@ -2613,6 +2631,7 @@
     _riskTimer: 0,
     picker: { cid: '0', crumbs: [{ name: '根目录', cid: '0' }], busy: false },
     aliBusy: false,
+    aliExpanded: { list: false, manifest: false, results: false },
     aliState: { shares: [], items: [], manifest: [], targets: [], uploadResults: [] },
 
     init() {
@@ -2894,8 +2913,16 @@
       this.els.aliParseBtn.disabled = true;
       this.els.aliSaveBtn.hidden = true;
       this.els.aliCopyBtn.hidden = true;
+      this.els.aliPushBtn.hidden = true;
+      this.aliState = { shares: [], items: [], manifest: [], targets: [], uploadResults: [] };
+      this.aliExpanded = { list: false, manifest: false, results: false };
+      Store.set('aliyunManifest', []);
+      Store.set('aliyunUploadResults', []);
       this.els.aliList.textContent = '';
       this.els.aliManifest.textContent = '';
+      this.els.aliResults.textContent = '';
+      this.renderAliManifest();
+      this.renderAliUploadResults();
       const items = [];
       const errors = [];
       try {
@@ -2925,7 +2952,6 @@
           }
         }
         this.aliState = { shares, items, manifest: [], targets: [], uploadResults: [] };
-        this.els.aliResults.textContent = '';
         this.renderAliList();
         if (items.length) this.els.aliSaveBtn.hidden = false;
         const summary = '共 ' + items.length + ' 项';
@@ -2964,6 +2990,25 @@
       this.renderAliUploadResults();
     },
 
+    aliRows(box, key, list, renderRow) {
+      const LIMIT = 6;
+      const expanded = !!this.aliExpanded[key];
+      const shown = expanded ? list : list.slice(0, LIMIT);
+      for (const item of shown) box.appendChild(renderRow(item));
+      if (list.length > LIMIT) {
+        box.appendChild(h('button', {
+          class: 'alimore', type: 'button',
+          text: expanded ? '收起' : '还有 ' + (list.length - LIMIT) + ' 项，点击展开',
+          onclick: () => {
+            this.aliExpanded[key] = !expanded;
+            this.renderAliList();
+            this.renderAliManifest();
+            this.renderAliUploadResults();
+          },
+        }));
+      }
+    },
+
     renderAliList() {
       const box = this.els.aliList;
       if (!box) return;
@@ -2976,19 +3021,19 @@
       }
       const shareIds = new Set(items.map((i) => i.shareId));
       const multi = shareIds.size > 1;
-      for (const it of items) {
+      this.aliRows(box, 'list', items, (it) => {
         const cb = h('input', { type: 'checkbox' });
         cb.checked = it.checked !== false;
         cb.addEventListener('change', () => { it.checked = cb.checked; });
         const label = multi ? it.shareName + ' / ' + it.name : it.name;
-        box.appendChild(h('div', { class: 'alirow' },
+        return h('div', { class: 'alirow' },
           h('div', { class: 'top' },
             cb,
             h('span', { class: 'nm', text: (it.isFolder ? '📁 ' : '') + label, title: label }),
             h('span', { class: 'sz', text: it.isFolder ? '文件夹' : fmtBytes(it.size) })
           )
-        ));
-      }
+        );
+      });
     },
 
     renderAliManifest() {
@@ -3001,21 +3046,19 @@
         const cnt = this.els.aliManifestHead.querySelector('.alicount');
         if (cnt) cnt.textContent = list.length ? '（' + list.length + '）' : '';
       }
-      for (const f of list) {
-        box.appendChild(h('div', { class: 'alirow' },
-          h('div', { class: 'top' },
-            h('span', { class: 'nm', text: f.relPath || f.name, title: f.relPath || f.name }),
-            h('span', { class: 'sz', text: fmtBytes(f.size) })
-          ),
-          h('div', { class: 'meta' },
-            h('span', {
-              class: 'hs',
-              text: f.hash ? f.hash : '无哈希（阿里云盘未返回 content_hash）',
-              title: f.hash || '阿里云盘未返回该文件的 content_hash',
-            })
-          )
-        ));
-      }
+      this.aliRows(box, 'manifest', list, (f) => h('div', { class: 'alirow' },
+        h('div', { class: 'top' },
+          h('span', { class: 'nm', text: f.relPath || f.name, title: f.relPath || f.name }),
+          h('span', { class: 'sz', text: fmtBytes(f.size) })
+        ),
+        h('div', { class: 'meta' },
+          h('span', {
+            class: 'hs',
+            text: f.hash ? f.hash : '无哈希（阿里云盘未返回 content_hash）',
+            title: f.hash || '阿里云盘未返回该文件的 content_hash',
+          })
+        )
+      ));
     },
 
     async aliSave() {
@@ -3030,6 +3073,17 @@
       const split = !!this.els.aliSplit.checked;
       Store.set('aliyunTargetPath', basePath);
       Store.set('aliyunSplitFolder', split);
+
+      this.els.aliCopyBtn.hidden = true;
+      this.els.aliPushBtn.hidden = true;
+      this.aliState.manifest = [];
+      this.aliState.uploadResults = [];
+      Store.set('aliyunManifest', []);
+      Store.set('aliyunUploadResults', []);
+      this.els.aliManifest.textContent = '';
+      this.els.aliResults.textContent = '';
+      this.renderAliManifest();
+      this.renderAliUploadResults();
 
       this.aliBusy = true;
       this.els.aliSaveBtn.disabled = true;
@@ -3054,7 +3108,20 @@
           const res = await Aliyun.copyFiles(token, shareId, first.shareToken, parentId, list.map((i) => i.id));
           ok += res.ok.length;
           for (const f of res.failed) failures.push(f.message);
-          targets.push({ shareId, parentId, path });
+          const bySrc = new Map(list.map((it) => [it.id, it]));
+          const copied = new Map(res.copied.map((c) => [String(c.srcId), String(c.id)]));
+          targets.push({
+            shareId,
+            parentId,
+            path,
+            items: list.map((it) => ({
+              name: it.name,
+              isFolder: it.isFolder,
+              size: it.size,
+              newId: copied.get(String(it.id)) || '',
+              srcId: String(it.id),
+            })),
+          });
         }
         st.targets = targets;
         this.aliSetStatus(
@@ -3074,19 +3141,45 @@
       const st = this.aliState;
       const files = [];
       const seen = new Set();
+
       for (const tgt of st.targets || []) {
-        let list;
-        try {
-          list = await Aliyun.collectManifest(token, tgt.parentId, 500, true);
-        } catch (e) {
-          continue;
-        }
-        for (const f of list) {
-          if (!f.id || seen.has(f.id)) continue;
-          seen.add(f.id);
-          files.push(f);
+        let folderList = null;
+        const resolveByName = async (name, isFolder) => {
+          if (!folderList) {
+            try { folderList = await Aliyun.listFolder(token, tgt.parentId, true); }
+            catch (_) { folderList = []; }
+          }
+          const hit = folderList.find((it) => it.name === name && it.isFolder === isFolder);
+          return hit && hit.id ? hit.id : '';
+        };
+
+        for (const item of tgt.items || []) {
+          let rootId = item.newId || '';
+          if (!rootId) rootId = await resolveByName(item.name, item.isFolder);
+          if (!rootId) continue;
+
+          if (item.isFolder) {
+            let list = [];
+            try { list = await Aliyun.collectManifest(token, rootId, 500, true); } catch (_) {}
+            for (const f of list) {
+              if (!f.id || seen.has(f.id)) continue;
+              seen.add(f.id);
+              files.push(Object.assign({}, f, { relPath: item.name + '/' + (f.relPath || f.name) }));
+            }
+          } else {
+            if (seen.has(rootId)) continue;
+            seen.add(rootId);
+            files.push({
+              id: rootId,
+              name: item.name,
+              size: Number(item.size) || 0,
+              hash: '',
+              relPath: item.name,
+            });
+          }
         }
       }
+
       let lookups = 0;
       for (const f of files) {
         if (f.hash || lookups >= 100) continue;
@@ -3094,18 +3187,20 @@
         this.aliSetStatus('正在补全哈希 ' + lookups + '/' + files.length + '…');
         try { f.hash = await Aliyun.fileHash(token, f.id); } catch (_) {}
       }
+
       st.manifest = files;
       st.uploadResults = [];
       Store.set('aliyunManifest', files);
       Store.set('aliyunUploadResults', []);
       if (this.els.aliResults) this.els.aliResults.textContent = '';
       this.renderAliManifest();
+      this.renderAliUploadResults();
       const hashed = files.filter((f) => f.hash).length;
-      this.els.aliCopyBtn.hidden = !files.length;
-      this.els.aliPushBtn.hidden = !files.length;
+      if (this.els.aliCopyBtn) this.els.aliCopyBtn.hidden = !files.length;
+      if (this.els.aliPushBtn) this.els.aliPushBtn.hidden = !files.length;
       this.aliSetStatus(
         files.length
-          ? '清单已生成：' + files.length + ' 个文件，' + hashed + ' 个带 SHA1'
+          ? '本次清单：' + files.length + ' 个文件，' + hashed + ' 个带 SHA1'
           : '转存已提交，但没有读到文件（可能还在服务端排队）',
         files.length ? 'success' : 'warn'
       );
@@ -3144,20 +3239,18 @@
         const cnt = this.els.aliResultsHead.querySelector('.alicount');
         if (cnt) cnt.textContent = list.length ? '（' + list.length + '）' : '';
       }
-      for (const r of list) {
-        box.appendChild(h('div', { class: 'alirow ' + (r.ok ? 'ok' : 'bad') },
-          h('div', { class: 'top' },
-            h('span', { class: 'nm', text: r.name, title: r.name })
-          ),
-          h('div', { class: 'meta' },
-            h('span', {
-              class: 'st',
-              text: r.ok ? '✓ 已秒传到 115' : '✗ ' + (r.text || '失败'),
-              title: r.text || '',
-            })
-          )
-        ));
-      }
+      this.aliRows(box, 'results', list, (r) => h('div', { class: 'alirow ' + (r.ok ? 'ok' : 'bad') },
+        h('div', { class: 'top' },
+          h('span', { class: 'nm', text: r.name, title: r.name })
+        ),
+        h('div', { class: 'meta' },
+          h('span', {
+            class: 'st',
+            text: r.ok ? '✓ 已秒传到 115' : '✗ ' + (r.text || '失败'),
+            title: r.text || '',
+          })
+        )
+      ));
     },
 
     async aliPush115() {
@@ -3171,6 +3264,10 @@
       const rootCid = String(Store.get('defaultCid', '') || '0');
       this.aliBusy = true;
       this.els.aliPushBtn.disabled = true;
+      this.aliState.uploadResults = [];
+      this.aliExpanded.results = false;
+      Store.set('aliyunUploadResults', []);
+      this.renderAliUploadResults();
       const started = now();
       const results = [];
       let aborted = false;

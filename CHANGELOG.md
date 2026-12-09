@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.9.2] - 2026-12-09
+
+### Fixed
+
+- **清单把历史文件也算进去了**：8 个文件的分享会转存 21 次，是因为清单扫描的是整个目标目录（含以前几轮留下的文件）。现在按 `/file/copy` 返回的**新文件 id** 只收集本次复制出来的内容；接口没返回 id 时按名称回退匹配。
+- 重复建出 `J疾风劲草（2026）(1)`、`(2)`：`ensurePath` 原来依赖 `get_by_path`，它对中文路径偶尔解析到父目录。改成逐级列目录按名字匹配，找不到再建。
+- 上一次的哈希清单/秒传结果会一直显示：现在开始新的「解析分享」「保存到阿里云盘」「转存到 115」时会清空旧清单和旧结果（包括本地存储）。
+- 长清单在小面板里太挤：分享内容、哈希清单、秒传结果默认只显示 6 行，超出显示「还有 N 项，点击展开」，可再收起。
+
+### Tests
+
+- 新增 2 项：`/file/copy` 新文件 id 记录、清单只包含本次复制内容。共 73 项。
+
 ## [0.9.1] - 2026-12-09
 
 ### Fixed

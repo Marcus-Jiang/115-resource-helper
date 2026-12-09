@@ -1021,6 +1021,59 @@ test('版本比较', () => {
     assert.strictEqual(t.name, '剧集');
   });
 
+  await atest('阿里复制：记录服务端返回的新文件 id', async () => {
+    const orig = api.Aliyun.request;
+    try {
+      api.Aliyun.request = async () => ({
+        status: 200,
+        json: { responses: [{ id: 'src1', status: 200, body: { file_id: 'new1', async_task_id: '' } }] },
+        text: '',
+      });
+      const r = await api.Aliyun.copyFiles({ access_token: 'T', drive_id: 'D' }, 'S', 'ST', 'P', ['src1']);
+      assert.strictEqual(r.ok.length, 1);
+      assert.strictEqual(r.copied.length, 1);
+      assert.strictEqual(r.copied[0].srcId, 'src1');
+      assert.strictEqual(r.copied[0].id, 'new1');
+    } finally {
+      api.Aliyun.request = orig;
+    }
+  });
+
+  await atest('阿里清单：只包含本次复制出来的文件', async () => {
+    const origCollect = api.Aliyun.collectManifest;
+    const origHash = api.Aliyun.fileHash;
+    const origState = api.UI.aliState;
+    try {
+      api.Aliyun.collectManifest = async (token, rootId) => (
+        rootId === 'new-folder'
+          ? [
+              { id: 'f1', name: 'a.mkv', size: 10, hash: 'A'.repeat(40), relPath: 'a.mkv' },
+              { id: 'f2', name: 'b.mkv', size: 20, hash: '', relPath: 'sub/b.mkv' },
+            ]
+          : []
+      );
+      api.Aliyun.fileHash = async () => 'B'.repeat(40);
+      api.UI.aliState = {
+        targets: [{
+          parentId: 'P',
+          items: [{ name: 'Share', isFolder: true, size: 0, newId: 'new-folder', srcId: 's1' }],
+        }],
+        manifest: [],
+        uploadResults: [],
+      };
+      await api.UI.aliBuildManifest({ drive_id: 'D' });
+      const list = api.UI.aliState.manifest;
+      assert.strictEqual(list.length, 2);
+      assert.strictEqual(list[0].relPath, 'Share/a.mkv');
+      assert.strictEqual(list[1].relPath, 'Share/sub/b.mkv');
+      assert.strictEqual(list[1].hash, 'B'.repeat(40));
+    } finally {
+      api.Aliyun.collectManifest = origCollect;
+      api.Aliyun.fileHash = origHash;
+      api.UI.aliState = origState;
+    }
+  });
+
   console.log(`
 ${passed + apassed} 项通过${process.exitCode ? '，有失败' : ''}`);
 })();

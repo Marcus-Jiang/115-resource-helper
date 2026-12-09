@@ -43,10 +43,13 @@
       user_id: 'demo', user_name: 'Demo 账号', expire_at: 0, at: 0,
       origin: 'https://www.alipan.com',
     },
-    'rh115.aliyunManifest': [
-      { id: 'm1', name: '01 4K.mkv', size: 748284925, hash: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', relPath: 'J疾风劲草（2026）/01 4K.mkv' },
-      { id: 'm2', name: '02 4K.mkv', size: 830791807, hash: '', relPath: 'J疾风劲草（2026）/02 4K.mkv' },
-    ],
+    'rh115.aliyunManifest': Array.from({ length: 9 }, (_, i) => ({
+      id: 'm' + i,
+      name: '0' + (i + 1) + ' 4K.mkv',
+      size: 700000000 + i * 10000000,
+      hash: i % 3 === 2 ? '' : String(i).repeat(40).slice(0, 40).toUpperCase(),
+      relPath: 'J疾风劲草（2026）/0' + (i + 1) + ' 4K.mkv',
+    })),
   };
   window.GM_getValue = (k, d) => Object.prototype.hasOwnProperty.call(fakeStore, k) ? fakeStore[k] : d;
   window.GM_setValue = (k, v) => { fakeStore[k] = v; };
@@ -188,18 +191,23 @@
         { id: 'd1', name: 'J疾风劲草（2026）', size: 0, isFolder: true, hash: '', checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
         { id: 'f2', name: '01 4K.mkv', size: 748284925, isFolder: false, hash: '', checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
       ];
-      api.UI.aliState.uploadResults = [
-        { name: 'J疾风劲草（2026）/01 4K.mkv', ok: true, text: '已秒传' },
-        { name: 'J疾风劲草（2026）/02 4K.mkv', ok: false, text: '未命中秒传（115 上还没有这个文件）' },
-      ];
+      api.UI.aliState.uploadResults = Array.from({ length: 9 }, (_, i) => ({
+        name: 'J疾风劲草（2026）/0' + (i + 1) + ' 4K.mkv',
+        ok: i % 4 !== 3,
+        text: i % 4 === 3 ? '未命中秒传（115 上还没有这个文件）' : '已秒传',
+      }));
       fakeStore['rh115.aliyunUploadResults'] = api.UI.aliState.uploadResults;
       api.UI.openPanel();
       api.UI.showTab('ali');
       setTimeout(() => {
         try {
           const host = document.getElementById('rh115-host');
-          const body = host.shadowRoot.querySelector('.panel .body');
+          const sr = host.shadowRoot;
+          const body = sr.querySelector('.panel .body');
           body.scrollTop = new URLSearchParams(location.search).get('scroll') === '1' ? 9999 : 0;
+          const rows = sr.querySelectorAll('.alirow').length;
+          const more = [...sr.querySelectorAll('.alimore')].map((x) => x.textContent).join('|');
+          document.title = 'ROWS=' + rows + ' MORE=' + more;
         } catch (_) {}
       }, 400);
       return;
