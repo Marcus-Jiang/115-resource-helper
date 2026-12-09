@@ -188,9 +188,20 @@
 
     if (view === 'ali') {
       api.UI.aliState.items = [
-        { id: 'd1', name: 'J疾风劲草（2026）', size: 0, isFolder: true, hash: '', checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
-        { id: 'f2', name: '01 4K.mkv', size: 748284925, isFolder: false, hash: '', checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
-      ];
+        { id: 'd1', name: 'J疾风劲草（2026）', size: 0, isFolder: true, hash: '', depth: 0, relPath: 'J疾风劲草（2026）', selectable: true, checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
+      ].concat(Array.from({ length: 8 }, (_, i) => ({
+        id: 'f' + i,
+        name: '0' + (i + 1) + ' 4K.mkv',
+        size: 748284925 + i * 10000000,
+        isFolder: false,
+        hash: '',
+        depth: 1,
+        relPath: 'J疾风劲草（2026）/0' + (i + 1) + ' 4K.mkv',
+        selectable: false,
+        checked: true,
+        shareId: 's1',
+        shareName: 'J疾风劲草（2026）',
+      })));
       api.UI.aliState.uploadResults = Array.from({ length: 9 }, (_, i) => ({
         name: 'J疾风劲草（2026）/0' + (i + 1) + ' 4K.mkv',
         ok: i % 4 !== 3,
@@ -204,7 +215,12 @@
           const host = document.getElementById('rh115-host');
           const sr = host.shadowRoot;
           const body = sr.querySelector('.panel .body');
-          body.scrollTop = new URLSearchParams(location.search).get('scroll') === '1' ? 9999 : 0;
+          const sc = new URLSearchParams(location.search).get('scroll');
+          body.scrollTop = sc === '1' ? 9999 : 0;
+          if (sc === '2') {
+            const head = sr.querySelector('.alicount') && sr.querySelector('.alicount').parentElement;
+            if (head) head.scrollIntoView({ block: 'start' });
+          }
           const rows = sr.querySelectorAll('.alirow').length;
           const more = [...sr.querySelectorAll('.alimore')].map((x) => x.textContent).join('|');
           document.title = 'ROWS=' + rows + ' MORE=' + more;

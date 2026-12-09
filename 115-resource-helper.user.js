@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.9.2
+// @version      0.9.3
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.9.2';
+  const VERSION = '0.9.3';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -924,9 +924,9 @@
       return String(id);
     },
 
-    // 在指定目录下保证 relPath 的各级子目录存在，返回最后一级 cid
-    async ensureSubPath(cid, relPath) {
-      const parts = String(relPath || '').split('/').map((x) => x.trim()).filter(Boolean).slice(0, -1);
+    // 在 cid 下保证 dirPath 的每一级目录都存在，返回最后一级 cid
+    async ensureSubPath(cid, dirPath) {
+      const parts = String(dirPath || '').split('/').map((x) => x.trim()).filter(Boolean);
       let parent = String(cid || '0');
       for (const part of parts) {
         const listed = await this.listFolderFresh(parent);
@@ -1306,6 +1306,24 @@
         if (!marker) break;
       }
       return items;
+    },
+
+    // 递归列出分享内容（带相对路径与层级），用于面板展示和保留结构
+    async listShareTree(shareId, shareToken, maxDepth) {
+      const out = [];
+      const limit = Number(maxDepth) || 3;
+      const walk = async (parent, depth, prefix) => {
+        if (depth > limit || out.length > 400) return;
+        let items = [];
+        try { items = await this.listShare(shareId, shareToken, parent, true); } catch (_) { items = []; }
+        for (const it of items) {
+          const rel = prefix ? prefix + '/' + it.name : it.name;
+          out.push(Object.assign({}, it, { relPath: rel, depth }));
+          if (it.isFolder && depth < limit) await walk(it.id, depth + 1, rel);
+        }
+      };
+      await walk('root', 0, '');
+      return out;
     },
 
     async getByPath(token, path) {
@@ -2516,6 +2534,8 @@
     .alirow .meta { display: flex; gap: 6px; flex: 1 1 100%; min-width: 0; color: #64748b; font-size: 11px; }
     .alirow .hs { font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .alirow .st { flex: 1; min-width: 0; word-break: break-all; line-height: 1.45; }
+    .alirow.sub { opacity: .72; }
+    .alirow .subdot { width: 13px; flex: 0 0 auto; text-align: center; color: #475569; }
     .alimore {
       width: 100%; padding: 6px 8px; margin-top: 2px; background: #0b1220; color: #93c5fd;
       border: 1px dashed #334155; border-radius: 6px; font-size: 11px; cursor: pointer;
@@ -2935,7 +2955,7 @@
             const name = await Aliyun.getShareName(share.shareId, shareToken);
             let list;
             try {
-              list = await Aliyun.listShare(share.shareId, shareToken, 'root', true);
+              list = await Aliyun.listShareTree(share.shareId, shareToken, 3);
             } catch (_) {
               list = await Aliyun.listShare(share.shareId, shareToken, 'root', false);
             }
@@ -2945,6 +2965,8 @@
                 shareToken,
                 shareName: name || share.shareId,
                 checked: true,
+                // 只允许勾选顶层：文件夹整份复制，或顶层文件
+                selectable: it.depth === 0,
               }));
             }
           } catch (e) {
@@ -3022,14 +3044,23 @@
       const shareIds = new Set(items.map((i) => i.shareId));
       const multi = shareIds.size > 1;
       this.aliRows(box, 'list', items, (it) => {
-        const cb = h('input', { type: 'checkbox' });
-        cb.checked = it.checked !== false;
-        cb.addEventListener('change', () => { it.checked = cb.checked; });
-        const label = multi ? it.shareName + ' / ' + it.name : it.name;
-        return h('div', { class: 'alirow' },
+        const sub = it.selectable === false || Number(it.depth) > 0;
+        let cb = null;
+        if (!sub) {
+          cb = h('input', { type: 'checkbox' });
+          cb.checked = it.checked !== false;
+          cb.addEventListener('change', () => { it.checked = cb.checked; });
+        }
+        const label = multi && Number(it.depth) === 0 ? it.shareName + ' / ' + it.name : it.name;
+        return h('div', { class: 'alirow' + (sub ? ' sub' : '') },
           h('div', { class: 'top' },
-            cb,
-            h('span', { class: 'nm', text: (it.isFolder ? '📁 ' : '') + label, title: label }),
+            cb || h('span', { class: 'subdot', text: '·' }),
+            h('span', {
+              class: 'nm',
+              style: 'padding-left:' + (Number(it.depth) || 0) * 14 + 'px',
+              text: (it.isFolder ? '📁 ' : '') + label,
+              title: it.relPath || label,
+            }),
             h('span', { class: 'sz', text: it.isFolder ? '文件夹' : fmtBytes(it.size) })
           )
         );
@@ -3064,7 +3095,7 @@
     async aliSave() {
       if (this.aliBusy) return;
       const st = this.aliState || { items: [] };
-      const picked = (st.items || []).filter((i) => i.checked !== false);
+      const picked = (st.items || []).filter((i) => i.checked !== false && i.selectable !== false);
       if (!picked.length) {
         this.aliSetStatus('没有勾选任何项目', 'error');
         return;

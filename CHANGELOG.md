@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.9.3] - 2026-12-09
+
+### Fixed
+
+- **解析分享只列出顶层条目**：现在递归展开分享里的文件夹，把全部文件都列出来（实测样例：1 个文件夹 + 8 个文件，共 9 行）。子文件缩进显示、不可单独勾选，勾选单位仍是顶层文件夹/文件，复制时由服务端保留结构。
+- **保存到 115 时文件夹名丢失**：`ensureSubPath` 里 `parts.slice(0, -1)` 把调用方传入的目录路径最后一级截掉了，导致实际没有创建任何子目录，文件全平铺到目标目录。现在按目录路径逐级复用/创建。
+- 115 目录解析改为「列目录 + 按名字匹配」，实测在已有目录（346 项）上正确命中，未产生重复目录。
+
+### Tests
+
+- 更新并新增用例：`ensureSubPath` 不再丢最后一级、`listShareTree` 递归相对路径。共 74 项。
+
 ## [0.9.2] - 2026-12-09
 
 ### Fixed

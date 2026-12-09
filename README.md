@@ -2,7 +2,7 @@
 
 > 选中或复制磁力链接，一键推送到 115 云下载；低频轮询任务，下载完成后整理文件夹名、文件名和垃圾文件。
 
-![version](https://img.shields.io/badge/version-0.9.2-blue)
+![version](https://img.shields.io/badge/version-0.9.3-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-5.x-orange)
 [![安装脚本](https://img.shields.io/badge/%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-Tampermonkey-2f6fed)](https://ghproxy.net/https://raw.githubusercontent.com/Marcus-Jiang/115-resource-helper/main/115-resource-helper.user.js)
@@ -119,7 +119,7 @@
 
 1. 第一次使用先点 **绑定阿里云盘**（或直接在已登录的 alipan.com 页面打开一次面板，会自动记住登录态）。
 2. 粘贴分享链接，可一行一个；提取码写在同行的 `?pwd=xxxx` 或「提取码: xxxx」里。
-3. 点 **解析分享**，勾选要保存的条目。
+3. 点 **解析分享**，会递归展开分享里的文件夹，列出全部文件；勾选单位是顶层文件夹（或顶层文件），子文件只作展示。
 4. 点 **保存到阿里云盘**，默认会在目标路径下按分享名建一个子文件夹。
 5. 转存完成后下方会列出每个文件的 SHA1，点 **复制哈希清单** 拿走。
 6. 在「115 目标目录」选好位置，点 **转存到 115（秒传）**；会按阿里云盘里的目录结构在 115 下创建对应文件夹，结果逐条显示。
@@ -261,7 +261,7 @@ docs/ROADMAP.md               后续计划
 docs/PUBLISHING.md            GitHub 发布清单
 docs/demo.html                截图用演示页（模拟数据）
 docs/images/                  README 截图
-test/core.test.js             纯函数测试（73 项）
+test/core.test.js             纯函数测试（74 项）
 test/ui.html                  UI 冒烟测试页
 scripts/set-repo.mjs          替换 GitHub 占位符
 .github/workflows/ci.yml      CI：语法检查 + 单元测试

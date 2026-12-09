@@ -975,9 +975,11 @@ test('版本比较', () => {
         calls.push('mkdir:' + name + '@' + pid);
         return 'new-' + name;
       };
-      const id = await api.Pan115.ensureSubPath('0', 'A/B/file.mkv');
+      // 调用方传的是目录路径，最后一级不能被丢掉
+      const id = await api.Pan115.ensureSubPath('0', 'A/B');
       assert.strictEqual(id, 'new-B');
       assert.strictEqual(calls.filter((x) => x.indexOf('mkdir:') === 0).join(','), 'mkdir:B@c1');
+      assert.strictEqual(await api.Pan115.ensureSubPath('0', ''), '0');
     } finally {
       api.Pan115.listFolderFresh = origList;
       api.Pan115.mkdir = origMkdir;
@@ -1071,6 +1073,29 @@ test('版本比较', () => {
       api.Aliyun.collectManifest = origCollect;
       api.Aliyun.fileHash = origHash;
       api.UI.aliState = origState;
+    }
+  });
+
+  await atest('阿里分享树：递归列出文件并保留相对路径', async () => {
+    const orig = api.Aliyun.listShare;
+    try {
+      api.Aliyun.listShare = async (shareId, token, parent) => {
+        if (parent === 'root') {
+          return [{ id: 'd1', name: 'J疾风劲草（2026）', size: 0, isFolder: true, hash: '' }];
+        }
+        return [
+          { id: 'f1', name: '01 4K.mkv', size: 10, isFolder: false, hash: '' },
+          { id: 'f2', name: '02 4K.mkv', size: 20, isFolder: false, hash: '' },
+        ];
+      };
+      const tree = await api.Aliyun.listShareTree('S', 'T', 3);
+      assert.strictEqual(tree.length, 3);
+      assert.strictEqual(tree[0].depth, 0);
+      assert.strictEqual(tree[1].depth, 1);
+      assert.strictEqual(tree[1].relPath, 'J疾风劲草（2026）/01 4K.mkv');
+      assert.strictEqual(tree[2].relPath, 'J疾风劲草（2026）/02 4K.mkv');
+    } finally {
+      api.Aliyun.listShare = orig;
     }
   });
 
