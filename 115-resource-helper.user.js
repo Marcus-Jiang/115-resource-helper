@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.9.0
+// @version      0.9.1
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.9.0';
+  const VERSION = '0.9.1';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -2035,32 +2035,55 @@
   // 只处理文件夹行；整理动作复用 UI.prepareManual（扫描 → 预览 → 手动确认）。
   const PanMenu = {
     ITEM_ID: 'rh115-menu-organize',
+    MENU_HINT: ['打开', '下载', '重命名', '移动到', '删除', '分享'],
     _row: null,
     _timer: 0,
+    _bound: null,
+    _last: null,
+    _armedAt: 0,
+    _point: null,
 
     start() {
       try {
         if (!/(^|\.)115\.com$/i.test(location.hostname)) return;
         if (this._timer) return;
-        document.addEventListener('contextmenu', (e) => this.onContextMenu(e), true);
-        this._timer = setInterval(() => this.inject(), 500);
+        this._bound = new Set();
+        this.bindDocs();
+        this._timer = setInterval(() => this.tick(), 400);
       } catch (_) {}
     },
 
-    // 顶层文档 + 所有同源 115 iframe
+    // 顶层文档 + 所有同源 iframe（不限定 rel/src，115 的布局改过几版）
     docs() {
       const out = [document];
       try {
-        document.querySelectorAll('iframe[rel="wangpan"], iframe[src*="115.com"]').forEach((f) => {
-          try { if (f.contentDocument) out.push(f.contentDocument); } catch (_) {}
+        document.querySelectorAll('iframe').forEach((f) => {
+          try { if (f.contentDocument && f.contentDocument.documentElement) out.push(f.contentDocument); } catch (_) {}
         });
       } catch (_) {}
       return out;
     },
 
+    bindDocs() {
+      for (const doc of this.docs()) {
+        if (this._bound.has(doc)) continue;
+        this._bound.add(doc);
+        try {
+          doc.addEventListener('contextmenu', (e) => this.onContextMenu(e), true);
+        } catch (_) {}
+      }
+    },
+
+    tick() {
+      this.bindDocs();
+      this.inject();
+    },
+
     rowFrom(el) {
       if (!el || typeof el.closest !== 'function') return null;
-      return el.closest('.file-list-item, .file-grid-item, [data-file-id], li.selected');
+      return el.closest(
+        '.file-list-item, .file-grid-item, [data-file-id], [data-cate-id], li.selected, .selected'
+      ) || (el.closest('li') && el.closest('li'));
     },
 
     attr(el, names) {
@@ -2072,10 +2095,11 @@
     },
 
     isFolder(el) {
-      const t = el.getAttribute('file_type');
-      if (t === '0') return true;
-      if (t === '1') return false;
-      const img = el.querySelector('img');
+      const t = this.attr(el, ['file_type', 'data-type', 'type']);
+      if (t === '0' || /folder|dir/i.test(t)) return true;
+      if (t === '1' || /file/i.test(t)) return false;
+      if (el.classList && (el.classList.contains('folder') || el.classList.contains('is-folder'))) return true;
+      const img = el.querySelector && el.querySelector('img');
       if (img) {
         const alt = String(img.getAttribute('alt') || img.getAttribute('title') || '');
         if (alt.indexOf('文件夹') >= 0) return true;
@@ -2088,20 +2112,55 @@
       if (!row) return null;
       const folder = this.isFolder(row);
       const id = folder
-        ? this.attr(row, ['data-file-id', 'cate_id', 'cid', 'file_id'])
-        : this.attr(row, ['data-file-id', 'file_id', 'cid']);
+        ? this.attr(row, ['data-file-id', 'data-cate-id', 'data-cid', 'cate_id', 'cid', 'file_id'])
+        : this.attr(row, ['data-file-id', 'data-id', 'file_id', 'cid']);
       if (!id) return null;
-      const nameEl = row.querySelector('.file-name-responsive, .file-name .name, [rel="file_name"] .name');
+      const nameEl = row.querySelector
+        && row.querySelector('.file-name-responsive, .file-name .name, [rel="file_name"] .name, .name');
       const name = String(
         (nameEl && (nameEl.getAttribute('title') || nameEl.textContent)) ||
-        row.getAttribute('title') || ''
+        this.attr(row, ['title', 'data-title', 'file_name']) || ''
       ).trim();
       return { id, name: name || id, isFolder: folder };
     },
 
     onContextMenu(e) {
+      this._armedAt = Date.now();
+      this._point = { x: e.clientX, y: e.clientY };
       const row = this.rowFrom(e.target);
       this._row = row || null;
+      // 菜单是异步渲染的，稍后再快照一次，供诊断命令使用
+      setTimeout(() => this.snapshot(row), 120);
+    },
+
+    snapshot(row) {
+      try {
+        const menu = this.findMenu();
+        const report = {
+          at: new Date().toISOString(),
+          url: String(location.href),
+          docs: this.docs().length,
+          row: row
+            ? { id: this.attr(row, ['data-file-id', 'data-cate-id', 'cate_id', 'file_id', 'cid']),
+                folder: this.isFolder(row), title: this.attr(row, ['title', 'data-title']),
+                html: String(row.outerHTML || '').slice(0, 1200) }
+            : null,
+          menuFound: !!menu,
+          injected: !!(menu && menu.doc.getElementById(this.ITEM_ID)),
+          menuHtml: menu ? String(menu.root.outerHTML || '').slice(0, 2500) : '',
+        };
+        this._last = report;
+      } catch (err) {
+        this._last = { at: new Date().toISOString(), error: String(err && err.message || err) };
+      }
+    },
+
+    diagnose() {
+      if (!this._last) {
+        UI.toast('请先在 115 文件列表里右键一个文件夹，再执行本命令', 'info', { timeout: 6000 });
+        return;
+      }
+      UI.showText('115 右键菜单诊断', JSON.stringify(this._last, null, 2));
     },
 
     resolveTarget() {
@@ -2112,19 +2171,51 @@
       return item;
     },
 
+    // 兼容两类菜单：旧版 #js_float_content / 新版任意带 data-menu-action 的浮层
     findMenu() {
       for (const doc of this.docs()) {
         const legacy = doc.getElementById('js_float_content');
         if (legacy) {
-          const anchor = legacy.querySelector("li[val='open_dir'], li[data-val='open_dir'], li[menu='open_dir']");
+          const anchor = legacy.querySelector("li[val='open_dir'], li[data-val='open_dir'], li[menu='open_dir']")
+            || legacy.querySelector('li');
           if (anchor) return { root: legacy, doc, anchor, modern: false };
         }
-        const anchor = doc.querySelector(
-          'button[data-menu-action="move"], button[data-menu-action="open"], button[data-menu-action="rename"]'
-        );
-        if (anchor) {
-          const root = anchor.closest('.fixed') || anchor.parentElement;
-          if (root) return { root, doc, anchor, modern: true };
+        const anyAction = doc.querySelector('[data-menu-action]');
+        if (anyAction) {
+          let root = anyAction.closest('[role="menu"], .menu, .menu-dropdown, .fixed')
+            || anyAction.parentElement;
+          for (let i = 0; i < 4 && root && root.parentElement; i += 1) {
+            if (root.querySelectorAll('[data-menu-action]').length >= 2) break;
+            root = root.parentElement;
+          }
+          if (root) {
+            const anchor = root.querySelector('[data-menu-action]');
+            if (anchor) return { root, doc, anchor, modern: true };
+          }
+        }
+      }
+      // 最后兜底：只在刚刚右键过的 2 秒内做，避免每 400ms 全量遍历拖慢 115
+      if (Date.now() - (this._armedAt || 0) > 2000) return null;
+      const pt = this._point;
+      for (const doc of this.docs()) {
+        const nodes = doc.querySelectorAll('div,ul');
+        for (const node of nodes) {
+          if (!node.querySelector) continue;
+          const style = doc.defaultView && doc.defaultView.getComputedStyle(node);
+          if (!style || (style.position !== 'fixed' && style.position !== 'absolute')) continue;
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          if (pt && typeof node.getBoundingClientRect === 'function') {
+            const r = node.getBoundingClientRect();
+            if (!r.width || !r.height) continue;
+            const dx = Math.min(Math.abs(pt.x - r.left), Math.abs(pt.x - r.right));
+            const dy = Math.min(Math.abs(pt.y - r.top), Math.abs(pt.y - r.bottom));
+            if (dx > 260 || dy > 260) continue;
+          }
+          const text = String(node.textContent || '');
+          if (this.MENU_HINT.filter((w) => text.indexOf(w) >= 0).length < 2) continue;
+          const items = node.querySelectorAll('li,a,button,[role="menuitem"]');
+          if (items.length < 2) continue;
+          return { root: node, doc, anchor: items[0], modern: /button/i.test(items[0].tagName || '') };
         }
       }
       return null;
@@ -3436,6 +3527,7 @@
       }, true);
       try { GM_registerMenuCommand('115 资源助手：打开面板', () => this.openPanel()); } catch (_) {}
       try { GM_registerMenuCommand('115 资源助手：选择默认目录', () => { this.openPanel(); this.openPicker(); }); } catch (_) {}
+      try { GM_registerMenuCommand('115 资源助手：诊断 115 右键菜单', () => PanMenu.diagnose()); } catch (_) {}
       try { GM_registerMenuCommand('115 资源助手：读取阿里云盘登录态', () => { const ok = Aliyun.capturePageToken(); this.toast(ok ? '已记录阿里云盘登录态' : '没有读到登录态（需在已登录的 alipan.com 页面执行）', ok ? 'success' : 'error'); }); } catch (_) {}
     },
 

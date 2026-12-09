@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.9.1] - 2026-12-09
+
+### Fixed
+
+- 右键菜单入口不出现：`contextmenu` 监听只挂在顶层 `document`，而 115 的文件列表在 iframe 里，事件不会冒泡到顶层，导致永远拿不到右键行。现在把监听挂到**每个同源文档**（含 iframe），并周期性重绑。
+- 放宽菜单/行识别：扫描所有同源 iframe；新版菜单不再限定 `.fixed` 容器；属性兼容 `data-file-id` / `data-cate-id` / `cate_id` / `file_id` 等；增加「光标附近含常见菜单文字」的兜底探测（仅在右键后 2 秒内启用，避免每 400ms 全量遍历拖慢页面）。
+- 新增诊断命令 **115 资源助手：诊断 115 右键菜单**：右键一个文件夹后执行，会快照该行属性、菜单 HTML、是否注入成功，便于一次性定位真实 DOM 差异。
+
 ## [0.9.0] - 2026-12-09
 
 ### Added
