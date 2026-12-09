@@ -38,7 +38,7 @@ vm.runInContext(script, sandbox, { filename: '115-resource-helper.user.js' });
 
 const api = sandbox.window.__RH115__;
 if (!api) throw new Error('脚本没有导出 __RH115__');
-const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, Aliyun, aliRequest, sanitizeName, P115 } = api;
+const { Link, Name, Organizer, normalizeEntry, base32ToHex, cmpVer, taskState, AliLink, Aliyun, aliRequest, sanitizeName, P115, PanMenu } = api;
 
 let passed = 0;
 function test(name, fn) {
@@ -982,6 +982,43 @@ test('版本比较', () => {
       api.Pan115.listFolderFresh = origList;
       api.Pan115.mkdir = origMkdir;
     }
+  });
+
+  test('右键菜单：文件夹行归一化', () => {
+    const row = {
+      isConnected: true,
+      getAttribute: (k) => ({ file_type: '0', cate_id: '111', title: '电影' })[k] ?? null,
+      querySelector: () => null,
+    };
+    const item = PanMenu.normalize(row);
+    assert.strictEqual(item.id, '111');
+    assert.strictEqual(item.name, '电影');
+    assert.strictEqual(item.isFolder, true);
+  });
+
+  test('右键菜单：文件行归一化，且不作为整理目标', () => {
+    const row = {
+      isConnected: true,
+      getAttribute: (k) => ({ file_type: '1', file_id: '222', title: 'a.mkv' })[k] ?? null,
+      querySelector: () => null,
+    };
+    const item = PanMenu.normalize(row);
+    assert.strictEqual(item.id, '222');
+    assert.strictEqual(item.isFolder, false);
+    PanMenu._row = row;
+    assert.strictEqual(PanMenu.resolveTarget(), null);
+  });
+
+  test('右键菜单：文件夹行可作为整理目标', () => {
+    const row = {
+      isConnected: true,
+      getAttribute: (k) => ({ file_type: '0', cate_id: '333', title: '剧集' })[k] ?? null,
+      querySelector: () => null,
+    };
+    PanMenu._row = row;
+    const t = PanMenu.resolveTarget();
+    assert.strictEqual(t.id, '333');
+    assert.strictEqual(t.name, '剧集');
   });
 
   console.log(`

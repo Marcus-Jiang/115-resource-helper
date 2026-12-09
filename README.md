@@ -2,7 +2,7 @@
 
 > 选中或复制磁力链接，一键推送到 115 云下载；低频轮询任务，下载完成后整理文件夹名、文件名和垃圾文件。
 
-![version](https://img.shields.io/badge/version-0.8.1-blue)
+![version](https://img.shields.io/badge/version-0.9.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-5.x-orange)
 [![安装脚本](https://img.shields.io/badge/%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-Tampermonkey-2f6fed)](https://ghproxy.net/https://raw.githubusercontent.com/Marcus-Jiang/115-resource-helper/main/115-resource-helper.user.js)
@@ -18,6 +18,7 @@
 - **整理引擎**：去广告括号/域名/关键词，保留字幕和有意义标签；保留最大视频，删样片/广告/垃圾；删除进 115 回收站。
 - **平铺归档**：ED2K 这类下载后没有文件夹、文件直接落在目标目录的资源，整理时自动新建同名文件夹并移入。
 - **多种资源模式**：影视、剧集、音乐、软件/电子书、通用，避免用视频规则误删其他资源。
+- **115 右键整理**：在 115 网盘文件列表里右键任意文件夹 → 「整理此目录」，直接进入扫描和预览，不用先打开面板选目录。
 - **可预览**：默认先弹预览，逐项勾选删除/改名；自动整理需要手动开启。
 - **常用目录**：自动记录最常使用/最近使用的 5 个目录，一键切换。
 - **任务筛选**：默认只看未完成任务，已完成/已忽略单独放一起。
@@ -124,6 +125,12 @@
 6. 在「115 目标目录」选好位置，点 **转存到 115（秒传）**；会按阿里云盘里的目录结构在 115 下创建对应文件夹，结果逐条显示。
 
 > 转存是阿里云盘服务端内部复制，零流量；115 这一步走秒传，命中即零上行。未命中的文件需要真实上传。
+
+### 6. 在 115 里右键整理
+
+在 115 网盘的文件列表里右键一个**文件夹**，菜单里会多出 **整理此目录**。点击后会扫描该目录、弹出预览，确认后才会删除/改名。
+
+> 目前只对文件夹行生效；文件行和空白处不会显示该入口。
 
 ## 界面
 
@@ -254,7 +261,7 @@ docs/ROADMAP.md               后续计划
 docs/PUBLISHING.md            GitHub 发布清单
 docs/demo.html                截图用演示页（模拟数据）
 docs/images/                  README 截图
-test/core.test.js             纯函数测试（68 项）
+test/core.test.js             纯函数测试（71 项）
 test/ui.html                  UI 冒烟测试页
 scripts/set-repo.mjs          替换 GitHub 占位符
 .github/workflows/ci.yml      CI：语法检查 + 单元测试

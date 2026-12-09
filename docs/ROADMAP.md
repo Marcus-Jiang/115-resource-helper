@@ -10,7 +10,7 @@
 - **P6**: folder structure preserved on the 115 side (`relPath` + `ensureSubPath`), three-phase push with
   concurrent sign_check reads, dedicated 115 upload queue, persisted CDN Referer, Aliyun tab UI rebuilt
   and verified via headless screenshots of `test/ui.html?view=ali`.
-
+- **P7**: 115 file-list context menu hook with 「整理此目录」 (modern + legacy menus, folder rows only).
 ## Next (P4 candidates)
 
 1. **In-panel manual CAPTCHA**

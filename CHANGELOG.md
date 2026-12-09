@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is inspired by [Keep a Changelog](https://keepachangelog.com/), and the project follows a `0.x` version scheme while the 115 endpoints are still being verified.
 
+## [0.9.0] - 2026-12-09
+
+### Added
+
+- 115 文件列表右键菜单新增 **整理此目录**：右键任意文件夹即可扫描并进入整理预览，不用先打开面板再选目录。兼容新版按钮式菜单（`button[data-menu-action]`）和旧版 `#js_float_content` 菜单。
+- 右键行识别：捕获 `contextmenu` 记住光标下的行（即使它没被选中），从 `file_type` / `cate_id` / `file_id` / `title` 等属性还原目录 id、名称和类型；同时扫描顶层文档和同源 `iframe[rel="wangpan"]`。
+- 整理动作复用现有 `UI.prepareManual`，仍然先预览、确认后才执行。
+
+### Tests
+
+- 新增 3 项右键行归一化/目标判定测试，共 71 项。
+- `test/ui.html` 新增 `?view=menu`（渲染注入效果）和 `?click=1`（验证点击解析出的 cid/名称）；用无头 Edge 截图与 DOM 输出验证通过。
+
 ## [0.8.1] - 2026-12-09
 
 ### Fixed

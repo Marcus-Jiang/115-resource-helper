@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115 资源助手
 // @namespace    https://github.com/115-resource-helper
-// @version      0.8.1
+// @version      0.9.0
 // @description  选中/复制磁力链接推送到 115 云下载；阿里云盘分享转存 + SHA1 秒传直达 115；低风控调度与下载后整理
 // @author       115 Resource Helper contributors
 // @license      MIT
@@ -47,7 +47,7 @@
   'use strict';
 
   const NS = 'rh115';
-  const VERSION = '0.8.1';
+  const VERSION = '0.9.0';
 
   const API = {
     sign:          'https://115.com/?ct=offline&ac=space',
@@ -2026,6 +2026,170 @@
       const code = String(j.errno ?? j.errcode ?? j.code ?? '');
       const msg = j.error || j.msg || j.message || j.statusmsg;
       return { ok: false, reason: msg || (code ? '错误码 ' + code : '未知响应 status=' + j.status), data: j };
+    },
+  };
+
+  // ---------------------------------------------------------------- 115 right-click menu
+
+  // 在 115 网盘的文件列表右键菜单里加「整理此目录」。
+  // 只处理文件夹行；整理动作复用 UI.prepareManual（扫描 → 预览 → 手动确认）。
+  const PanMenu = {
+    ITEM_ID: 'rh115-menu-organize',
+    _row: null,
+    _timer: 0,
+
+    start() {
+      try {
+        if (!/(^|\.)115\.com$/i.test(location.hostname)) return;
+        if (this._timer) return;
+        document.addEventListener('contextmenu', (e) => this.onContextMenu(e), true);
+        this._timer = setInterval(() => this.inject(), 500);
+      } catch (_) {}
+    },
+
+    // 顶层文档 + 所有同源 115 iframe
+    docs() {
+      const out = [document];
+      try {
+        document.querySelectorAll('iframe[rel="wangpan"], iframe[src*="115.com"]').forEach((f) => {
+          try { if (f.contentDocument) out.push(f.contentDocument); } catch (_) {}
+        });
+      } catch (_) {}
+      return out;
+    },
+
+    rowFrom(el) {
+      if (!el || typeof el.closest !== 'function') return null;
+      return el.closest('.file-list-item, .file-grid-item, [data-file-id], li.selected');
+    },
+
+    attr(el, names) {
+      for (const n of names) {
+        const v = el.getAttribute && el.getAttribute(n);
+        if (v) return String(v).trim();
+      }
+      return '';
+    },
+
+    isFolder(el) {
+      const t = el.getAttribute('file_type');
+      if (t === '0') return true;
+      if (t === '1') return false;
+      const img = el.querySelector('img');
+      if (img) {
+        const alt = String(img.getAttribute('alt') || img.getAttribute('title') || '');
+        if (alt.indexOf('文件夹') >= 0) return true;
+        if (/folder/i.test(String(img.getAttribute('src') || ''))) return true;
+      }
+      return false;
+    },
+
+    normalize(row) {
+      if (!row) return null;
+      const folder = this.isFolder(row);
+      const id = folder
+        ? this.attr(row, ['data-file-id', 'cate_id', 'cid', 'file_id'])
+        : this.attr(row, ['data-file-id', 'file_id', 'cid']);
+      if (!id) return null;
+      const nameEl = row.querySelector('.file-name-responsive, .file-name .name, [rel="file_name"] .name');
+      const name = String(
+        (nameEl && (nameEl.getAttribute('title') || nameEl.textContent)) ||
+        row.getAttribute('title') || ''
+      ).trim();
+      return { id, name: name || id, isFolder: folder };
+    },
+
+    onContextMenu(e) {
+      const row = this.rowFrom(e.target);
+      this._row = row || null;
+    },
+
+    resolveTarget() {
+      const row = this._row;
+      if (!row || !row.isConnected) return null;
+      const item = this.normalize(row);
+      if (!item || !item.isFolder) return null;
+      return item;
+    },
+
+    findMenu() {
+      for (const doc of this.docs()) {
+        const legacy = doc.getElementById('js_float_content');
+        if (legacy) {
+          const anchor = legacy.querySelector("li[val='open_dir'], li[data-val='open_dir'], li[menu='open_dir']");
+          if (anchor) return { root: legacy, doc, anchor, modern: false };
+        }
+        const anchor = doc.querySelector(
+          'button[data-menu-action="move"], button[data-menu-action="open"], button[data-menu-action="rename"]'
+        );
+        if (anchor) {
+          const root = anchor.closest('.fixed') || anchor.parentElement;
+          if (root) return { root, doc, anchor, modern: true };
+        }
+      }
+      return null;
+    },
+
+    inject() {
+      const menu = this.findMenu();
+      if (!menu || menu.doc.getElementById(this.ITEM_ID)) return;
+      const target = this.resolveTarget();
+      if (!target) return;
+
+      if (menu.modern) {
+        const btn = menu.doc.createElement('button');
+        btn.id = this.ITEM_ID;
+        btn.type = 'button';
+        btn.dataset.menuAction = 'rh115-organize';
+        btn.className = menu.anchor.className || '';
+        btn.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;'
+          + 'padding:7px 10px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;'
+          + 'cursor:pointer;white-space:nowrap';
+        const dot = menu.doc.createElement('span');
+        dot.setAttribute('aria-hidden', 'true');
+        dot.style.cssText = 'width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:#2563eb';
+        const label = menu.doc.createElement('span');
+        label.textContent = '整理此目录';
+        btn.append(dot, label);
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#f1f5f9'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+        btn.addEventListener('mousedown', (e) => e.stopPropagation());
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.run(target, menu);
+        });
+        menu.anchor.parentElement.insertBefore(btn, menu.anchor.nextSibling);
+      } else {
+        const li = menu.doc.createElement('li');
+        li.id = this.ITEM_ID;
+        const a = menu.doc.createElement('a');
+        a.className = 'mark';
+        a.href = 'javascript:;';
+        a.textContent = '整理此目录';
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.run(target, menu);
+        });
+        li.appendChild(a);
+        menu.anchor.parentNode.insertBefore(li, menu.anchor.nextSibling);
+      }
+    },
+
+    closeMenu(menu) {
+      const doc = (menu && menu.doc) || document;
+      try {
+        doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      } catch (_) {}
+      try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (_) {}
+    },
+
+    run(target, menu) {
+      this.closeMenu(menu);
+      try {
+        if (UI && typeof UI.prepareManual === 'function') UI.prepareManual(target.id, target.name);
+      } catch (_) {}
     },
   };
 
@@ -5254,7 +5418,7 @@
 
   // ---------------------------------------------------------------- exports (debug)
 
-  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, aliRequest, sanitizeName, P115, p115Md5Hex, p115Crc32, p115Lz4Decompress, p115Pkcs7 };
+  window.__RH115__ = { NS, VERSION, API, Store, Risk, Scheduler, Link, Name, Pan115, Organizer, Queue, Update, taskState, UI, log, normalizeEntry, base32ToHex, cmpVer, AliLink, Aliyun, aliRequest, sanitizeName, P115, PanMenu, p115Md5Hex, p115Crc32, p115Lz4Decompress, p115Pkcs7 };
 
   // ---------------------------------------------------------------- boot
 
@@ -5265,6 +5429,7 @@
     }
     try { Risk.init(); } catch (e) { log('risk init failed', e); }
     try { if (Aliyun.isAliHost()) Aliyun.capturePageToken(); } catch (e) { log('aliyun token capture failed', e); }
+    try { PanMenu.start(); } catch (e) { log('pan menu failed', e); }
     try {
       UI.init();
       UI.bindGlobal();

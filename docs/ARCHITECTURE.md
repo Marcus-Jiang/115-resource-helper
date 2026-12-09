@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the internal structure of `115-resource-helper.user.js` (v0.8.1). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
+This document describes the internal structure of `115-resource-helper.user.js` (v0.9.0). It is a single-file Tampermonkey userscript with no build step and no runtime dependencies.
 
 ## Data flow
 
@@ -49,6 +49,7 @@ Link.extract  ──►  UI.send
 | `Scheduler` | Serial request queue, minimum gap, jitter, pause/block |
 | `rawRequest` / `api` | `GM_xmlhttpRequest` wrapper, JSON parsing, risk detection |
 | `Pan115` | Sign, offline add, task list, APS/webapi listing, path→cid, mkdir, rename, delete, move |
+| `PanMenu` | 115 file-list context menu hook: row capture, folder id/name normalization, menu item injection (modern `button[data-menu-action]` and legacy `#js_float_content`), delegates to `UI.prepareManual` |
 | `AliLink` | Aliyun share-link parsing (`share_id` + `?pwd=` / 「提取码: xxxx」), dedupe |
 | `AliQueue` / `aliRequest` | Serial Aliyun request queue (260 ms gap), isolated from the 115 `Scheduler` |
 | `Aliyun` | Aliyun token refresh, share token, share listing, server-side `/file/copy`, path→id, folder create, own-drive listing, per-file hash lookup, signed download URL + Range read |
@@ -84,6 +85,21 @@ Link.extract  ──►  UI.send
 - `911` blocks the scheduler and opens a modal; the user verifies on 115, then `Risk.probe()` checks the sign endpoint. A 10-minute cooldown follows.
 - `590075` pauses for 60 seconds.
 - A leader tab owns `pollLock`; other tabs sync tasks through `GM_addValueChangeListener`.
+
+## 115 context menu
+
+```
+contextmenu (capture)  → remember the row under the cursor
+interval 500ms         → if a 115 menu is open and no item yet:
+                           normalize row → folder id + name
+                           insert "整理此目录" after an anchor item
+click                  → close menu → UI.prepareManual(cid, name)
+```
+
+Rows live in `document` or in same-origin `iframe[rel="wangpan"]` / `iframe[src*="115.com"]`; both
+are scanned. Modern menus use `button[data-menu-action="move|open|rename"]`; the legacy menu uses
+`#js_float_content` with `li[val="open_dir"]`. Only folder rows get the item, and the organize flow
+still goes through the preview, so nothing is deleted without confirmation.
 
 ## Aliyun share transfer (phase 1)
 

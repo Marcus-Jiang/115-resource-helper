@@ -145,6 +145,44 @@
       }
       return;
     }
+    if (view === 'menu') {
+      api.UI.openPanel();
+      const list = document.createElement('div');
+      list.style.cssText = 'position:fixed;left:20px;top:130px;width:320px;font:13px "Microsoft YaHei",sans-serif;';
+      list.innerHTML =
+        '<div class="file-list-item" file_type="0" cate_id="111" title="电影" style="padding:10px;border:1px solid #dbe3ee;border-radius:8px;background:#fff;margin-bottom:8px"><div class="file-name"><span class="name">电影</span></div></div>' +
+        '<div class="file-list-item" file_type="1" file_id="222" title="a.mkv" style="padding:10px;border:1px solid #dbe3ee;border-radius:8px;background:#fff"><div class="file-name"><span class="name">a.mkv</span></div></div>';
+      document.body.appendChild(list);
+
+      const menu = document.createElement('div');
+      menu.className = 'fixed';
+      menu.style.cssText = 'position:fixed;left:40px;top:300px;width:170px;background:#fff;border:1px solid #dbe3ee;border-radius:8px;padding:4px;display:flex;flex-direction:column;box-shadow:0 8px 24px rgba(0,0,0,.12);font:13px "Microsoft YaHei",sans-serif;';
+      const mk = (action, text) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.menuAction = action;
+        b.textContent = text;
+        b.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;background:transparent;font:inherit;text-align:left;cursor:pointer;';
+        return b;
+      };
+      menu.appendChild(mk('open', '打开'));
+      menu.appendChild(mk('move', '移动到'));
+      document.body.appendChild(menu);
+
+      api.PanMenu._row = list.querySelector('.file-list-item');
+      api.PanMenu.inject();
+      if (new URLSearchParams(location.search).get('click') === '1') {
+        const original = api.UI.prepareManual;
+        api.UI.prepareManual = (cid, name) => {
+          document.title = 'MENU_RESULT=' + cid + '|' + name;
+          api.UI.prepareManual = original;
+        };
+        const item = document.getElementById('rh115-menu-organize');
+        if (item) item.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+      return;
+    }
+
     if (view === 'ali') {
       api.UI.aliState.items = [
         { id: 'd1', name: 'J疾风劲草（2026）', size: 0, isFolder: true, hash: '', checked: true, shareId: 's1', shareName: 'J疾风劲草（2026）' },
